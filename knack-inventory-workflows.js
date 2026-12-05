@@ -431,6 +431,57 @@
     });
   }
 
+  async function mountPilotLookup(host) {
+    host.innerHTML = base("Inventory Lookup", "ORFT1 PILOT", '<button type="button" data-open-labels>Print Labels</button>', "lookup");
+    const root = host.querySelector(".iw-shell");
+    wireRefresh(root, () => mountPilotLookup(host));
+    root.querySelector("[data-open-labels]").addEventListener("click", () => mountLabels(host));
+    root.querySelector("[data-main]").innerHTML = `
+      <form data-lookup-form class="iw-field-stack">
+        <label for="iw-pilot-search">Scan or search vase</label>
+        <div class="iw-scan-control"><input id="iw-pilot-search" data-search autocomplete="off" placeholder="Scan item code" disabled><button type="submit" disabled>Search</button></div>
+      </form>
+      <section data-result hidden>
+        <article class="iw-compact-product"><strong data-name></strong><span data-identity></span></article>
+        <section class="iw-compact-panel">
+          <div class="iw-balance-total"><span>Recorded quantity</span><strong data-total></strong></div>
+          <div class="iw-balance-value"><span>On hand by location</span><strong>Balance unavailable</strong></div>
+          <div class="iw-balance-value"><span>Movement history</span><strong>Unavailable</strong></div>
+        </section>
+        <p class="iw-note">ORFT1 records one quantity per vase item. Its catalog does not include stock locations.</p>
+      </section>`;
+    const form = root.querySelector("[data-lookup-form]");
+    const input = form.querySelector("[data-search]");
+    const result = root.querySelector("[data-result]");
+    root.querySelector("[data-subtitle]").textContent = "Vase Inventory List";
+    status(root, "Loading live inventory…");
+    try {
+      const products = (await records(PAGE.labels.items)).map(item);
+      form.addEventListener("submit", event => {
+        event.preventDefault();
+        result.hidden = true;
+        try {
+          const product = findPilotProduct(products, input.value);
+          if (!product) return status(root, "No vase matched that search.", true);
+          root.querySelector("[data-name]").textContent = product.name;
+          root.querySelector("[data-identity]").textContent = product.sku || product.supplierSku;
+          root.querySelector("[data-total]").textContent = product.catalogQuantity == null
+            ? "Unavailable"
+            : number.format(product.catalogQuantity);
+          result.hidden = false;
+          status(root, "");
+        } catch (error) {
+          status(root, error.message, true);
+        }
+      });
+      input.disabled = false;
+      form.querySelector("button").disabled = false;
+      status(root, "");
+    } catch (error) {
+      status(root, error.message || "Unable to load the live vase catalog.", true);
+    }
+  }
+
   async function mountLookup(host) {
     host.innerHTML = base("Inventory Lookup", "LOOKUP UI", "", "lookup");
     const root = host.querySelector(".iw-shell");
@@ -1033,8 +1084,9 @@
   }
 
   async function mountLabels(host) {
-    host.innerHTML = base("Print Labels", "LABEL UI", "", "labels");
+    host.innerHTML = base("Print Labels", "LABEL UI", productionPilot ? '<button type="button" data-open-lookup>Inventory Lookup</button>' : "", "labels");
     const root = host.querySelector(".iw-shell");
+    root.querySelector("[data-open-lookup]")?.addEventListener("click", () => mountPilotLookup(host));
     wireRefresh(root, () => mountLabels(host));
     root.querySelector("[data-main]").innerHTML = `<div class="iw-field-stack"><label>Source<select data-source><option value="Price List">From Price List</option><option value="Receiving Transaction">From Receiving Transaction</option></select></label><label>Scan or search product<div class="iw-scan-control"><input data-search placeholder="Scan item code"><button data-add><span aria-hidden="true">▤</span> Scan</button></div></label></div><p class="iw-section-label">Print queue</p><section class="iw-compact-panel"><div data-queue></div><div class="iw-balance-total"><span>Total labels</span><strong data-total-labels>0</strong></div></section><button data-clear hidden>Clear queue</button><div class="iw-label-settings"><div class="iw-fixed-setting"><span>Label size</span><strong>${LABEL_SIZE}</strong></div><div class="iw-fixed-setting"><span>Printer</span><strong>${LABEL_PRINTER}</strong></div></div><p class="iw-section-label">Preview</p><div class="iw-label-preview" data-preview><span>Barcode preview</span></div><button data-print class="iw-success-button iw-full-button">Print Labels</button><button data-download-zpl type="button" class="iw-download-button iw-full-button">Download Zebra file (optional)</button><details class="iw-zebra-file"><summary>Download settings</summary><label>Printer resolution <select data-zpl-dpi><option value="300">300 dpi</option><option value="203">203 dpi</option></select></label><small>The separate .zpl file is for Zebra utilities; downloading it does not print. Use the resolution on the printer configuration label.</small></details><p class="iw-note">${printHelpText()} Print attempts are logged; printing never changes inventory.</p>`;
     status(root, "Loading live label sources...");
