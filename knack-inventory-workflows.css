@@ -2,6 +2,7 @@
 #scene_482 #view_1026,
 #scene_483 #view_1031,
 #scene_484 #view_1036,
+#scene_4055 #view_7012,
 #scene_488 #view_1049 {
   --iw-surface: rgb(var(--bg-muted, 27 24 27));
   --iw-control: rgb(var(--bg-subtle, 63 59 62));
@@ -26,6 +27,7 @@
 #scene_482 #view_1026 *,
 #scene_483 #view_1031 *,
 #scene_484 #view_1036 *,
+#scene_4055 #view_7012 *,
 #scene_488 #view_1049 * { box-sizing: border-box; }
 #scene_481 .kn-page-title,
 #scene_482 .kn-page-title,
@@ -804,6 +806,7 @@
 #scene_482 #view_1026,
 #scene_483 #view_1031,
 #scene_484 #view_1036,
+#scene_4055 #view_7012,
 #scene_488 #view_1049 {
   --or-pink: #f4a9cb;
   --or-black: #000000;

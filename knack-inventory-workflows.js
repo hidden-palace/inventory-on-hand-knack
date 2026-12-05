@@ -1,7 +1,9 @@
 (function () {
   "use strict";
 
-  const APP_ID = "6295c09d313de3001ea4047e";
+  const pilotPath = "/jong/orchid-republic-flower-ticket/inventory-scanner-pilot";
+  const productionPilot = globalThis.location?.pathname?.replace(/\/$/, "") === pilotPath;
+  const APP_ID = productionPilot ? "5730b2d42990999c25956b2a" : "6295c09d313de3001ea4047e";
   const PAGE = {
     lookup: {
       scene: "scene_481", host: "view_1022",
@@ -93,6 +95,21 @@
       printedBy: "field_829", printedAt: "field_830", reprint: "field_831"
     }
   };
+
+  if (productionPilot) {
+    for (const key of Object.keys(PAGE)) delete PAGE[key];
+    PAGE.labels = {
+      scene: "scene_4055",
+      host: "view_7012",
+      items: { scene: "scene_4055", view: "view_7013" },
+      hidden: ["view_7013"]
+    };
+    FIELD.item = {
+      name: "field_1506", sku: "field_1505", supplierSku: "field_1507",
+      price: "field_1521", barcode: "field_1543", alternateBarcode: "field_1533",
+      supplierItemCode: "field_1534"
+    };
+  }
 
   const number = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
   const money = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
@@ -243,7 +260,11 @@
   }
   async function request(view, options = {}) {
     if (!view?.scene || !view?.view) throw new Error("This Knack view has not been configured.");
+    if (productionPilot && (options.method || view !== PAGE.labels.items)) {
+      throw new Error("The ORFT1 pilot can only read its catalog.");
+    }
     const userToken = await token();
+    if (productionPilot && !userToken) throw new Error("Sign in to access the ORFT1 inventory catalog.");
     const id = options.id ? `/${options.id}` : "";
     const query = new URLSearchParams({ page: "1", rows_per_page: "1000" });
     if (options.filters?.length) query.set("filters", JSON.stringify({ match: "and", rules: options.filters }));
@@ -278,7 +299,9 @@
       name: raw(record, FIELD.item.name) || "Unnamed item",
       sku: String(raw(record, FIELD.item.sku) || "").trim(),
       supplierSku: String(raw(record, FIELD.item.supplierSku) || "").trim(),
-      barcode: String(raw(record, FIELD.item.barcode) || raw(record, FIELD.item.supplierSku) || "").trim(),
+      barcode: String(raw(record, FIELD.item.barcode) || raw(record, FIELD.item.alternateBarcode) || (productionPilot ? raw(record, FIELD.item.sku) : raw(record, FIELD.item.supplierSku)) || "").trim(),
+      alternateBarcode: String(raw(record, FIELD.item.alternateBarcode) || "").trim(),
+      supplierItemCode: String(raw(record, FIELD.item.supplierItemCode) || "").trim(),
       category: raw(record, FIELD.item.category),
       unit: raw(record, FIELD.item.unit),
       cost: numeric(raw(record, FIELD.item.cost)),
@@ -357,7 +380,7 @@
   function findProduct(products, query) {
     const value = String(query || "").trim().toLowerCase();
     if (!value) return null;
-    return products.find(product => [product.sku, product.supplierSku, product.barcode].some(key => String(key).toLowerCase() === value)) ||
+    return products.find(product => [product.sku, product.supplierSku, product.barcode, product.alternateBarcode, product.supplierItemCode].some(key => key && String(key).toLowerCase() === value)) ||
       products.find(product => product.name.toLowerCase().includes(value));
   }
   function status(root, message, error = false) {
@@ -999,8 +1022,12 @@
     wireRefresh(root, () => mountLabels(host));
     root.querySelector("[data-main]").innerHTML = `<div class="iw-field-stack"><label>Source<select data-source><option value="Price List">From Price List</option><option value="Receiving Transaction">From Receiving Transaction</option></select></label><label>Scan or search product<div class="iw-scan-control"><input data-search placeholder="Scan item code"><button data-add><span aria-hidden="true">▤</span> Scan</button></div></label></div><p class="iw-section-label">Print queue</p><section class="iw-compact-panel"><div data-queue></div><div class="iw-balance-total"><span>Total labels</span><strong data-total-labels>0</strong></div></section><button data-clear hidden>Clear queue</button><div class="iw-label-settings"><div class="iw-fixed-setting"><span>Label size</span><strong>${LABEL_SIZE}</strong></div><div class="iw-fixed-setting"><span>Printer</span><strong>${LABEL_PRINTER}</strong></div></div><p class="iw-section-label">Preview</p><div class="iw-label-preview" data-preview><span>Barcode preview</span></div><button data-print class="iw-success-button iw-full-button">Print Labels</button><button data-download-zpl type="button" class="iw-download-button iw-full-button">Download Zebra file (optional)</button><details class="iw-zebra-file"><summary>Download settings</summary><label>Printer resolution <select data-zpl-dpi><option value="300">300 dpi</option><option value="203">203 dpi</option></select></label><small>The separate .zpl file is for Zebra utilities; downloading it does not print. Use the resolution on the printer configuration label.</small></details><p class="iw-note">${printHelpText()} Print attempts are logged; printing never changes inventory.</p>`;
     status(root, "Loading live label sources...");
+    if (productionPilot) {
+      root.querySelector("[data-source]").innerHTML = '<option value="Vase Inventory List">Vase Inventory List</option>';
+      root.querySelector(".iw-note").textContent = "ORFT1 pilot · Search the live vase catalog by code or name. Choose 3 × 2 inch media in your print dialog.";
+    }
     try {
-      const [itemRows, priceRows, txRows, locationRows] = await Promise.all([
+      const [itemRows, priceRows, txRows, locationRows] = productionPilot ? [await records(PAGE.labels.items), [], [], []] : await Promise.all([
         records(PAGE.labels.items), records(PAGE.labels.prices), records(PAGE.labels.transactions), records(PAGE.lookup.locations)
       ]);
       const pricesById = new Map(priceRows.map(row => [row.id, row]));
@@ -1064,6 +1091,7 @@
         status(root, "");
         try { printLabels(entries); }
         catch (error) { return status(root, `Unable to open printing: ${error.message}`, true); }
+        if (productionPilot) return;
         try {
           const user = await currentUser();
           for (const entry of entries) {
@@ -1341,6 +1369,7 @@
 
   function mount(name) {
     const config = PAGE[name];
+    if (productionPilot && globalThis.location.pathname.replace(/\/$/, "") !== pilotPath) return;
     if (!document.getElementById(config.scene)) return;
     const host = document.getElementById(config.host);
     if (!host || host.querySelector(".iw-shell")) return;
@@ -1353,7 +1382,7 @@
       mount(name);
     });
   }
-  const hidden = Object.values(PAGE).flatMap(config => config.hidden).map(key => `#${key}`).join(",");
+  const hidden = Object.values(PAGE).flatMap(config => config.hidden.map(key => productionPilot ? `#${config.scene} #${key}` : `#${key}`)).join(",");
   const style = document.createElement("style");
   style.textContent = `${hidden}{display:none!important}`;
   document.head.appendChild(style);
