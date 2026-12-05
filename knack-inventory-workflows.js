@@ -107,7 +107,7 @@
     FIELD.item = {
       name: "field_1506", sku: "field_1505", supplierSku: "field_1507",
       price: "field_1521", barcode: "field_1543", alternateBarcode: "field_1533",
-      supplierItemCode: "field_1534"
+      supplierItemCode: "field_1534", quantity: "field_1516"
     };
   }
 
@@ -294,6 +294,7 @@
 
   function item(record) {
     const sellingPrice = raw(record, FIELD.item.price);
+    const quantity = FIELD.item.quantity ? raw(record, FIELD.item.quantity) : undefined;
     return {
       id: record.id,
       name: raw(record, FIELD.item.name) || "Unnamed item",
@@ -302,6 +303,7 @@
       barcode: String(raw(record, FIELD.item.barcode) || raw(record, FIELD.item.alternateBarcode) || (productionPilot ? raw(record, FIELD.item.sku) : raw(record, FIELD.item.supplierSku)) || "").trim(),
       alternateBarcode: String(raw(record, FIELD.item.alternateBarcode) || "").trim(),
       supplierItemCode: String(raw(record, FIELD.item.supplierItemCode) || "").trim(),
+      catalogQuantity: quantity == null || quantity === "" ? null : numeric(quantity),
       category: raw(record, FIELD.item.category),
       unit: raw(record, FIELD.item.unit),
       cost: numeric(raw(record, FIELD.item.cost)),
@@ -382,6 +384,20 @@
     if (!value) return null;
     return products.find(product => [product.sku, product.supplierSku, product.barcode, product.alternateBarcode, product.supplierItemCode].some(key => key && String(key).toLowerCase() === value)) ||
       products.find(product => product.name.toLowerCase().includes(value));
+  }
+
+  function findPilotProduct(products, query) {
+    const value = String(query ?? "").trim().toLowerCase();
+    if (!value) return null;
+    const exact = products.filter(product =>
+      [product.sku, product.supplierSku, product.barcode, product.alternateBarcode, product.supplierItemCode]
+        .some(key => key?.toLowerCase() === value)
+    );
+    const matches = exact.length ? exact : products.filter(product => product.name.toLowerCase().includes(value));
+    if (matches.length > 1) {
+      throw new Error(`Multiple items match. Scan the OR barcode or enter one of these item codes: ${matches.map(product => product.sku).filter(Boolean).join(", ")}.`);
+    }
+    return matches[0] || null;
   }
   function status(root, message, error = false) {
     const element = root.querySelector("[data-status]");
@@ -1024,6 +1040,7 @@
     status(root, "Loading live label sources...");
     if (productionPilot) {
       root.querySelector("[data-source]").innerHTML = '<option value="Vase Inventory List">Vase Inventory List</option>';
+      root.querySelector("[data-preview]").insertAdjacentHTML("beforebegin", '<p class="iw-note" data-catalog-quantity hidden></p>');
       root.querySelector(".iw-note").textContent = "ORFT1 pilot · Search the live vase catalog by code or name. Choose 3 × 2 inch media in your print dialog.";
     }
     try {
@@ -1050,6 +1067,12 @@
         root.querySelector("[data-clear]").hidden = !state.queue.length;
         updatePrintSummary();
         root.querySelector("[data-preview]").innerHTML = state.queue[0] ? labelMarkup(state.queue[0].product) : `<span>Barcode preview</span>`;
+        if (productionPilot) {
+          const totals = root.querySelector("[data-catalog-quantity]");
+          const product = state.queue[0]?.product;
+          totals.hidden = !product;
+          totals.textContent = product ? `Recorded quantity for ${product.sku}: ${product.catalogQuantity == null ? "unavailable" : number.format(product.catalogQuantity)} · Location unspecified` : "";
+        }
       };
       const addProduct = product => {
         if (!product) return status(root, "No live Price List item matched that search.", true);
@@ -1061,6 +1084,10 @@
       };
       const search = () => {
         const query = root.querySelector("[data-search]").value;
+        if (productionPilot) {
+          try { return addProduct(findPilotProduct(state.products, query)); }
+          catch (error) { return status(root, error.message, true); }
+        }
         if (root.querySelector("[data-source]").value === "Receiving Transaction") {
           const tx = state.transactions.find(row => String(row.reference).toLowerCase() === query.toLowerCase() || row.itemCode.toLowerCase() === query.toLowerCase());
           return addProduct(tx && findProduct(state.products, tx.sku || tx.itemCode));
