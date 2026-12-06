@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 
 const source = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "knack-inventory-workflows.js"), "utf8");
 const styles = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "knack-inventory-workflows.css"), "utf8");
-const instrumented = source.replace(/\}\)\(\);\s*$/, "globalThis.labelTest = { LABEL_SIZE, LABEL_PRINTER, printLabels, labelSheetMarkup, zebraLabelFile, findPilotProduct }; })();");
+const instrumented = source.replace(/\}\)\(\);\s*$/, "globalThis.labelTest = { LABEL_SIZE, LABEL_PRINTER, printLabels, labelSheetMarkup, zebraLabelFile, findPilotMatches, findPilotProduct }; })();");
 
 function loadLabelCode(userAgent = "Windows") {
   const nodes = new Map();
@@ -43,6 +43,17 @@ test("ORFT1 scanner rejects a shared supplier code and accepts a unique variant 
   const large = { name: "Large pot", sku: "POT-L", supplierItemCode: "11004" };
   assert.throws(() => findPilotProduct([small, large], "11004"), /Multiple items match.*POT-S, POT-L/);
   assert.equal(findPilotProduct([small, large], "pot-l"), large);
+});
+
+test("ORFT1 label selection lists supplier-code variants and prioritizes exact internal scans", () => {
+  const { findPilotMatches } = loadLabelCode();
+  const small = { name: "Small pot", sku: "POT-S", supplierItemCode: "11004" };
+  const large = { name: "Large pot", sku: "POT-L", supplierItemCode: "11004" };
+  const sameBarcode = { name: "Other item", sku: "OTHER", supplierItemCode: "POT-L" };
+  const products = [small, large, sameBarcode];
+  assert.deepEqual(Array.from(findPilotMatches(products, " 11004 ")), [small, large]);
+  assert.deepEqual(Array.from(findPilotMatches(products, "pot-l")), [large]);
+  assert.deepEqual(Array.from(findPilotMatches(products, "")), []);
 });
 
 test("main Print button prepares two 3 by 2 labels and invokes current-page printing", () => {

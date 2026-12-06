@@ -386,14 +386,22 @@
       products.find(product => product.name.toLowerCase().includes(value));
   }
 
-  function findPilotProduct(products, query) {
+  function findPilotMatches(products, query) {
     const value = String(query ?? "").trim().toLowerCase();
-    if (!value) return null;
+    if (!value) return [];
+    const internal = products.filter(product =>
+      [product.sku, product.barcode, product.alternateBarcode].some(key => key?.toLowerCase() === value)
+    );
+    if (internal.length) return internal;
     const exact = products.filter(product =>
-      [product.sku, product.supplierSku, product.barcode, product.alternateBarcode, product.supplierItemCode]
+      [product.supplierSku, product.supplierItemCode]
         .some(key => key?.toLowerCase() === value)
     );
-    const matches = exact.length ? exact : products.filter(product => product.name.toLowerCase().includes(value));
+    return exact.length ? exact : products.filter(product => product.name.toLowerCase().includes(value));
+  }
+
+  function findPilotProduct(products, query) {
+    const matches = findPilotMatches(products, query);
     if (matches.length > 1) {
       throw new Error(`Multiple items match. Scan the OR barcode or enter one of these item codes: ${matches.map(product => product.sku).filter(Boolean).join(", ")}.`);
     }
@@ -508,7 +516,7 @@
       const userName = await currentUser();
       root.querySelector("[data-subtitle]").textContent = `${userName} · ${state.locations[0]?.name || "All Locations"}`;
       const render = product => {
-        if (!product) return status(root, "No live Price List item matched that search.", true);
+        if (!product) return status(root, `No live ${productionPilot ? "Vase Inventory List" : "Price List"} item matched that search.`, true);
         state.selected = product;
         const calculated = balancesFor(product, state.transactions, state.locations);
         const selectedLocation = locationSelect.value;
@@ -1148,8 +1156,24 @@
       const search = () => {
         const query = root.querySelector("[data-search]").value;
         if (productionPilot) {
-          try { return addProduct(findPilotProduct(state.products, query)); }
-          catch (error) { return status(root, error.message, true); }
+          const matches = findPilotMatches(state.products, query);
+          if (matches.length < 2) return addProduct(matches[0]);
+          status(root, "");
+          const choices = matches.map((product, index) =>
+            `<option value="${index}">${html([product.name, product.sku, product.supplierItemCode].filter(Boolean).join(" · "))}</option>`
+          ).join("");
+          const dialog = modal(root, "Choose the item to print", `<label>Matching products<select data-label-match><option value="">Select a product</option>${choices}</select></label>`, `<button value="cancel">Cancel</button><button type="button" class="iw-primary" data-label-choose disabled>Add to queue</button>`);
+          const selection = dialog.querySelector("[data-label-match]");
+          const confirm = dialog.querySelector("[data-label-choose]");
+          selection.addEventListener("change", () => { confirm.disabled = selection.value === ""; });
+          confirm.addEventListener("click", () => {
+            if (selection.value === "") return;
+            const match = matches[Number(selection.value)];
+            if (!match) return;
+            dialog.close();
+            addProduct(match);
+          });
+          return;
         }
         if (root.querySelector("[data-source]").value === "Receiving Transaction") {
           const tx = state.transactions.find(row => String(row.reference).toLowerCase() === query.toLowerCase() || row.itemCode.toLowerCase() === query.toLowerCase());
