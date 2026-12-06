@@ -598,6 +598,7 @@
 .iw-label-preview strong { display: block; font-size: 14px; }
 .iw-label-preview > span { display: none; }
 .iw-label-preview > .iw-label-sku { display: block; margin-top: 2px; color: var(--iw-muted-mobile); font-size: 11px; }
+.iw-label-supplier { overflow-wrap: anywhere; }
 .iw-label-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
 .iw-label-heading strong { min-width: 0; }
 .iw-label-heading em { flex: none; color: var(--iw-text-mobile); font-size: 16px; font-style: normal; font-weight: 800; }

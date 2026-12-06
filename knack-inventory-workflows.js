@@ -992,7 +992,10 @@
   function labelMarkup(product) {
     const code = product.barcode || product.supplierSku || product.sku;
     const price = product.price == null ? "Price unavailable" : money.format(product.price);
-    return `<div class="iw-label-heading"><strong>${html(product.name)}</strong><em>${html(price)}</em></div><span class="iw-label-sku">${html(product.sku || product.supplierSku)}</span>${code128Svg(code)}<b>${html(code)}</b>`;
+    const supplierLine = product.supplierItemCode
+      ? `<span class="iw-label-sku iw-label-supplier">Supplier item code: ${html(product.supplierItemCode)}</span>`
+      : "";
+    return `<div class="iw-label-heading"><strong>${html(product.name)}</strong><em>${html(price)}</em></div><span class="iw-label-sku">${html(product.sku || product.supplierSku)}</span>${supplierLine}${code128Svg(code)}<b>${html(code)}</b>`;
   }
 
   function isIOSPrintDevice(userAgent = globalThis.navigator?.userAgent || "") {
@@ -1030,11 +1033,19 @@
       const name = zplText(product.name, 21);
       const sku = zplText(product.sku || product.supplierSku, 34);
       const price = zplText(product.price == null ? "Price unavailable" : money.format(product.price), 24);
+      let supplierLine = "";
+      if (product.supplierItemCode) {
+        const line = `Supplier item code: ${product.supplierItemCode}`;
+        const width = Math.min(20, 800 / line.length);
+        if (width < 10) throw new Error("The supplier item code is too long for the 3 × 2 Zebra label.");
+        supplierLine = `^FO${dot(30)},${dot(134)}^A0N,${dot(25)},${dot(width)}^FH_^FD${zplText(line, line.length)}^FS\n`;
+      }
       // Exact 3 x 2 inches; positions scale for the printer's installed printhead resolution.
       formats.push(`^XA\n^PW${Number(dpi) * 3}\n^LL${Number(dpi) * 2}\n^LH0,0\n^CI0\n` +
         `^FO${dot(30)},${dot(26)}^A0N,${dot(36)},${dot(28)}^FH_^FD${name}^FS\n` +
         `^FO${dot(660)},${dot(26)}^A0N,${dot(40)},${dot(30)}^FH_^FD${price}^FS\n` +
         `^FO${dot(30)},${dot(100)}^A0N,${dot(28)},${dot(23)}^FH_^FD${sku}^FS\n` +
+        supplierLine +
         `^BY2,2,${dot(265)}\n^FO${dot(75)},${dot(175)}^BCN,${dot(265)},Y,N,N^FD${barcode}^FS\n` +
         `^PQ${copies},0,0,N\n^XZ`);
     }

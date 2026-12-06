@@ -51,7 +51,7 @@ test("main Print button prepares two 3 by 2 labels and invokes current-page prin
   assert.equal(LABEL_PRINTER, "Zebra ZD421");
 
   printLabels([{ quantity: 2, product: {
-    name: "Test Vase", barcode: "41636", sku: "UTC-CTR-003", price: 29.95
+    name: "Test Vase", barcode: "41636", sku: "UTC-CTR-003", supplierItemCode: "11004", price: 29.95
   } }]);
 
   const markup = nodes.get("iw-print-sheet").innerHTML;
@@ -60,6 +60,7 @@ test("main Print button prepares two 3 by 2 labels and invokes current-page prin
   assert.match(styles, /@page \{ size: 3in 2in; margin: 0; \}/);
   assert.equal((markup.match(/<section class="iw-print-label">/g) || []).length, 2);
   assert.match(markup, /Code 128 barcode 41636/);
+  assert.equal((markup.match(/Supplier item code: 11004/g) || []).length, 2);
   assert.match(markup, /\$29\.95/);
   assert.match(styles, /body\.iw-printing > :not\(#iw-print-sheet\) \{ display: none !important; \}/);
 });
@@ -82,12 +83,18 @@ test("print failures clean the page and surface an error", () => {
 
 test("ZPL fallback preserves 3 by 2 media, price, Code 128 and requested copies at either DPI", () => {
   const { zebraLabelFile } = loadLabelCode();
-  const entries = [{ quantity: 2, product: { name: "Test Vase", barcode: "41636", sku: "UTC-CTR-003", price: 29.95 } }];
+  const entries = [{ quantity: 2, product: { name: "Test Vase", barcode: "41636", sku: "UTC-CTR-003", supplierItemCode: "11004", price: 29.95 } }];
   const high = zebraLabelFile(entries, 300);
   const standard = zebraLabelFile(entries, 203);
   assert.match(high, /\^PW900\n\^LL600/);
   assert.match(standard, /\^PW609\n\^LL406/);
   assert.match(high, /\^BCN,265,Y,N,N\^FD41636\^FS/);
+  const supplierLine = [..."Supplier item code: 11004"].map(character =>
+    "_" + character.charCodeAt(0).toString(16).toUpperCase()
+  ).join("");
+  assert.ok(high.includes(supplierLine));
+  assert.ok(standard.includes(supplierLine));
+  assert.ok(!zebraLabelFile([{ quantity: 1, product: { ...entries[0].product, supplierItemCode: "" } }]).includes(supplierLine));
   assert.match(high, /\^FH_\^FD\_24\_32\_39\_2E\_39\_35\^FS/);
   assert.match(high, /\^PQ2,0,0,N/);
   assert.equal((high.match(/\^XA/g) || []).length, 1);
