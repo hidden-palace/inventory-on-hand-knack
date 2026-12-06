@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 
 const source = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "knack-inventory-workflows.js"), "utf8");
 const styles = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "knack-inventory-workflows.css"), "utf8");
-const instrumented = source.replace(/\}\)\(\);\s*$/, "globalThis.labelTest = { LABEL_SIZE, LABEL_PRINTER, printLabels, labelSheetMarkup, zebraLabelFile, findPilotMatches, findPilotProduct }; })();");
+const instrumented = source.replace(/\}\)\(\);\s*$/, "globalThis.labelTest = { LABEL_SIZE, LABEL_PRINTER, printLabels, labelSheetMarkup, zebraLabelFile, findPilotMatches, findPilotProduct, balancesFor }; })();");
 
 function loadLabelCode(userAgent = "Windows") {
   const nodes = new Map();
@@ -43,6 +43,21 @@ test("ORFT1 scanner rejects a shared supplier code and accepts a unique variant 
   const large = { name: "Large pot", sku: "POT-L", supplierItemCode: "11004" };
   assert.throws(() => findPilotProduct([small, large], "11004"), /Multiple items match.*POT-S, POT-L/);
   assert.equal(findPilotProduct([small, large], "pot-l"), large);
+});
+
+test("warehouse balances start at zero, ignore catalog quantity, and accept per-location opening stock", () => {
+  const { balancesFor } = loadLabelCode();
+  const product = { sku: "POT-L", supplierSku: "11004", catalogQuantity: 25 };
+  const locations = [{ id: "pd", name: "Palmdale" }, { id: "sm", name: "Santa Monica" }];
+  const moves = [
+    { sku: "POT-S", itemCode: "11004", type: "Receiving Transaction", destination: "Palmdale", quantity: 5, date: "2026-12-05" },
+    { sku: "POT-L", type: "Receiving Transaction", destination: "Palmdale", quantity: 8, date: "2026-12-06" },
+    { sku: "POT-L", type: "Inventory Transfer", source: "Palmdale", destination: "Santa Monica", quantity: 3, date: "2026-12-07" }
+  ];
+  assert.deepEqual(Array.from(balancesFor(product, [], locations).locations, row => row.onHand), [0, 0]);
+  const result = balancesFor(product, moves, locations, new Map([["pd", 10]]));
+  assert.deepEqual(Array.from(result.locations, row => row.onHand), [15, 3]);
+  assert.deepEqual(Array.from(result.rows, row => row.balance), [18, 18]);
 });
 
 test("ORFT1 label selection lists supplier-code variants and prioritizes exact internal scans", () => {

@@ -102,7 +102,15 @@
       scene: "scene_4055",
       host: "view_7012",
       items: { scene: "scene_4055", view: "view_7013" },
-      hidden: ["view_7013"]
+      hidden: ["view_7013", "view_7014", "view_7015"]
+    };
+    PAGE.labels.locations = { scene: "scene_4055", view: "view_7014" };
+    PAGE.labels.ledger = { scene: "scene_4055", view: "view_7015" };
+    FIELD.location = { name: "field_1586", code: "field_1591", type: "field_1592", status: "field_1593" };
+    FIELD.transaction = {
+      code: "field_1594", itemCode: "field_1599", sku: "field_1600", quantity: "field_1601",
+      type: "field_1602", source: "field_1603", destination: "field_1604", reference: "field_1605",
+      notes: "field_1606", date: "field_1607", number: "field_1608", cost: "field_1609"
     };
     FIELD.item = {
       name: "field_1506", sku: "field_1505", supplierSku: "field_1507",
@@ -260,8 +268,8 @@
   }
   async function request(view, options = {}) {
     if (!view?.scene || !view?.view) throw new Error("This Knack view has not been configured.");
-    if (productionPilot && (options.method || view !== PAGE.labels.items)) {
-      throw new Error("The ORFT1 pilot can only read its catalog.");
+    if (productionPilot && (options.method || ![PAGE.labels.items, PAGE.labels.locations, PAGE.labels.ledger].includes(view))) {
+      throw new Error("The ORFT1 pilot is read-only.");
     }
     const userToken = await token();
     if (productionPilot && !userToken) throw new Error("Sign in to access the ORFT1 inventory catalog.");
@@ -340,13 +348,19 @@
     };
   }
   function matches(tx, product) {
+    // When the ledger supplies an OR SKU, do not fall back to a supplier
+    // identifier shared by several items.
+    if (tx.sku && product.sku) return tx.sku.toLowerCase() === product.sku.toLowerCase();
     const keys = [product.sku, product.supplierSku, product.barcode].filter(Boolean).map(value => value.toLowerCase());
     return [tx.sku, tx.itemCode, tx.barcode].filter(Boolean).some(value => keys.includes(value.toLowerCase()));
   }
-  function balancesFor(product, transactions, locations) {
-    const totals = new Map(locations.map(row => [row.name, 0]));
+  function balancesFor(product, transactions, locations, openingByLocation = new Map()) {
+    // Opening quantities are separate from the movement ledger and must be
+    // supplied by location record ID. An absent opening starts at zero without
+    // creating a stock record or borrowing the catalog-wide quantity.
+    const totals = new Map(locations.map(row => [row.name, openingByLocation.get(row.id) ?? 0]));
     const rows = transactions.filter(row => matches(row, product)).sort((a, b) => new Date(a.date) - new Date(b.date));
-    let running = 0;
+    let running = [...totals.values()].reduce((sum, quantity) => sum + quantity, 0);
     rows.forEach(tx => {
       const type = String(tx.type || "").toLowerCase();
       const amount = Math.abs(tx.quantity);
@@ -453,10 +467,11 @@
         <article class="iw-compact-product"><strong data-name></strong><span data-identity></span></article>
         <section class="iw-compact-panel">
           <div class="iw-balance-total"><span>Recorded quantity</span><strong data-total></strong></div>
-          <div class="iw-balance-value"><span>On hand by location</span><strong>Balance unavailable</strong></div>
-          <div class="iw-balance-value"><span>Movement history</span><strong>Unavailable</strong></div>
+          <div class="iw-balance-value"><span>Module on hand</span><strong data-module-total></strong></div>
+          <div data-location-balances></div>
+          <div class="iw-balance-value"><span>Ledger movements</span><strong data-movement-count></strong></div>
         </section>
-        <p class="iw-note">ORFT1 records one quantity per vase item. Its catalog does not include stock locations.</p>
+        <p class="iw-note">Location balances start at provisional zero until opening stock is loaded. Recorded catalog quantity is separate.</p>
       </section>`;
     const form = root.querySelector("[data-lookup-form]");
     const input = form.querySelector("[data-search]");
@@ -464,7 +479,12 @@
     root.querySelector("[data-subtitle]").textContent = "Vase Inventory List";
     status(root, "Loading live inventory…");
     try {
-      const products = (await records(PAGE.labels.items)).map(item);
+      const [itemRows, locationRows, ledgerRows] = await Promise.all([
+        records(PAGE.labels.items), records(PAGE.labels.locations), records(PAGE.labels.ledger)
+      ]);
+      const products = itemRows.map(item);
+      const locations = locationRows.map(mapLocation).filter(row => row.name);
+      if (!locations.length) throw new Error("No inventory locations are available to this account.");
       form.addEventListener("submit", event => {
         event.preventDefault();
         result.hidden = true;
@@ -476,6 +496,12 @@
           root.querySelector("[data-total]").textContent = product.catalogQuantity == null
             ? "Unavailable"
             : number.format(product.catalogQuantity);
+          const balances = balancesFor(product, ledgerRows.map(transaction), locations);
+          root.querySelector("[data-module-total]").textContent = number.format(balances.locations.reduce((sum, row) => sum + row.onHand, 0));
+          root.querySelector("[data-location-balances]").innerHTML = balances.locations.map(row =>
+            `<div class="iw-balance-value"><span>${html(row.name)}</span><strong>${number.format(row.onHand)}</strong></div>`
+          ).join("");
+          root.querySelector("[data-movement-count]").textContent = number.format(balances.rows.length);
           result.hidden = false;
           status(root, "");
         } catch (error) {
