@@ -102,10 +102,11 @@
       scene: "scene_4055",
       host: "view_7012",
       items: { scene: "scene_4055", view: "view_7013" },
-      hidden: ["view_7013", "view_7014", "view_7015"]
+      hidden: ["view_7013", "view_7014", "view_7015", "view_7016"]
     };
     PAGE.labels.locations = { scene: "scene_4055", view: "view_7014" };
     PAGE.labels.ledger = { scene: "scene_4055", view: "view_7015" };
+    PAGE.labels.categories = { scene: "scene_4055", view: "view_7016" };
     FIELD.location = { name: "field_1586", code: "field_1591", type: "field_1592", status: "field_1593" };
     FIELD.transaction = {
       code: "field_1594", itemCode: "field_1599", sku: "field_1600", quantity: "field_1601",
@@ -268,7 +269,7 @@
   }
   async function request(view, options = {}) {
     if (!view?.scene || !view?.view) throw new Error("This Knack view has not been configured.");
-    if (productionPilot && (options.method || ![PAGE.labels.items, PAGE.labels.locations, PAGE.labels.ledger].includes(view))) {
+    if (productionPilot && (options.method || ![PAGE.labels.items, PAGE.labels.locations, PAGE.labels.ledger, PAGE.labels.categories].includes(view))) {
       throw new Error("The ORFT1 pilot is read-only.");
     }
     const userToken = await token();
@@ -453,9 +454,66 @@
     });
   }
 
+  const pilotNav = {
+    labels: ["Print Labels", mountLabels],
+    lookup: ["Inventory Lookup", mountPilotLookup],
+    onhand: ["Inventory On Hand", host => mountPilotGrid(host, "onhand")],
+    ledger: ["OR Inventory Transactions", host => mountPilotGrid(host, "ledger")],
+    locations: ["Locations", host => mountPilotGrid(host, "locations")],
+    categories: ["Categories", host => mountPilotGrid(host, "categories")]
+  };
+
+  function wirePilotNav(root, host, selected) {
+    const nav = document.createElement("select");
+    nav.setAttribute("aria-label", "Inventory menu");
+    nav.innerHTML = Object.entries(pilotNav).map(([key, [title]]) =>
+      `<option value="${key}"${key === selected ? " selected" : ""}>${html(title)}</option>`
+    ).join("");
+    root.querySelector(".iw-topbar-actions").prepend(nav);
+    nav.addEventListener("change", () => pilotNav[nav.value]?.[1](host));
+  }
+
+  async function mountPilotGrid(host, key) {
+    const title = pilotNav[key][0];
+    host.innerHTML = base(title, "ORFT1 INVENTORY", "", "lookup");
+    const root = host.querySelector(".iw-shell");
+    wirePilotNav(root, host, key);
+    wireRefresh(root, () => mountPilotGrid(host, key));
+    status(root, "Loading inventory…");
+    try {
+      let headers, rows;
+      if (key === "onhand") {
+        const [items, locations, moves] = await Promise.all([records(PAGE.labels.items), records(PAGE.labels.locations), records(PAGE.labels.ledger)]);
+        const places = locations.map(mapLocation).filter(row => row.name);
+        if (!places.length) throw new Error("No inventory locations are available to this account.");
+        const movements = moves.map(transaction);
+        headers = ["Item code", "Item", ...places.map(row => row.name), "Total"];
+        rows = items.map(item).map(product => {
+          const quantities = balancesFor(product, movements, places).locations.map(row => row.onHand);
+          return [product.sku, product.name, ...quantities.map(value => number.format(value)), number.format(quantities.reduce((a, b) => a + b, 0))];
+        });
+      } else {
+        const result = await records(PAGE.labels[key]);
+        if (key === "locations") {
+          headers = ["Location", "Code", "Type", "Status"];
+          rows = result.map(mapLocation).map(row => [row.name, row.code, row.type, row.status]);
+        } else if (key === "categories") {
+          headers = ["Category", "Code", "Status"];
+          rows = result.map(row => ["field_1611", "field_1616", "field_1617"].map(field => raw(row, field)));
+        } else {
+          headers = ["Date & time", "Transaction", "Type", "Reference", "Item code", "Source", "Destination", "Quantity", "Notes"];
+          rows = result.map(transaction).map(row => [row.date, row.code, row.type, row.reference, row.itemCode || row.sku, row.source, row.destination, number.format(row.quantity), row.notes]);
+        }
+      }
+      root.querySelector("[data-main]").innerHTML = `${key === "onhand" ? '<p class="iw-note">Location balances start at provisional zero until opening stock is loaded.</p>' : ""}<div style="overflow-x:auto"><table class="iw-table"><thead><tr>${headers.map(value => `<th scope="col">${html(value)}</th>`).join("")}</tr></thead><tbody>${rows.map(row => `<tr>${row.map(value => `<td>${html(value)}</td>`).join("")}</tr>`).join("") || `<tr><td colspan="${headers.length}">No records yet.</td></tr>`}</tbody></table></div>`;
+      status(root, "");
+    } catch (error) { status(root, error.message || "Unable to load inventory.", true); }
+  }
+
   async function mountPilotLookup(host) {
     host.innerHTML = base("Inventory Lookup", "ORFT1 PILOT", '<button type="button" data-open-labels>Print Labels</button>', "lookup");
     const root = host.querySelector(".iw-shell");
+    wirePilotNav(root, host, "lookup");
     wireRefresh(root, () => mountPilotLookup(host));
     root.querySelector("[data-open-labels]").addEventListener("click", () => mountLabels(host));
     root.querySelector("[data-main]").innerHTML = `
@@ -1131,6 +1189,7 @@
   async function mountLabels(host) {
     host.innerHTML = base("Print Labels", "LABEL UI", productionPilot ? '<button type="button" data-open-lookup>Inventory Lookup</button>' : "", "labels");
     const root = host.querySelector(".iw-shell");
+    if (productionPilot) wirePilotNav(root, host, "labels");
     root.querySelector("[data-open-lookup]")?.addEventListener("click", () => mountPilotLookup(host));
     wireRefresh(root, () => mountLabels(host));
     root.querySelector("[data-main]").innerHTML = `<div class="iw-field-stack"><label>Source<select data-source><option value="Price List">From Price List</option><option value="Receiving Transaction">From Receiving Transaction</option></select></label><label>Scan or search product<div class="iw-scan-control"><input data-search placeholder="Scan item code"><button data-add><span aria-hidden="true">▤</span> Scan</button></div></label></div><p class="iw-section-label">Print queue</p><section class="iw-compact-panel"><div data-queue></div><div class="iw-balance-total"><span>Total labels</span><strong data-total-labels>0</strong></div></section><button data-clear hidden>Clear queue</button><div class="iw-label-settings"><div class="iw-fixed-setting"><span>Label size</span><strong>${LABEL_SIZE}</strong></div><div class="iw-fixed-setting"><span>Printer</span><strong>${LABEL_PRINTER}</strong></div></div><p class="iw-section-label">Preview</p><div class="iw-label-preview" data-preview><span>Barcode preview</span></div><button data-print class="iw-success-button iw-full-button">Print Labels</button><button data-download-zpl type="button" class="iw-download-button iw-full-button">Download Zebra file (optional)</button><details class="iw-zebra-file"><summary>Download settings</summary><label>Printer resolution <select data-zpl-dpi><option value="300">300 dpi</option><option value="203">203 dpi</option></select></label><small>The separate .zpl file is for Zebra utilities; downloading it does not print. Use the resolution on the printer configuration label.</small></details><p class="iw-note">${printHelpText()} Print attempts are logged; printing never changes inventory.</p>`;
