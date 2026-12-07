@@ -107,6 +107,7 @@
     PAGE.labels.locations = { scene: "scene_4055", view: "view_7014" };
     PAGE.labels.ledger = { scene: "scene_4055", view: "view_7015" };
     PAGE.labels.categories = { scene: "scene_4055", view: "view_7016" };
+    PAGE.lookup = { items: PAGE.labels.items, transactions: PAGE.labels.ledger, locations: PAGE.labels.locations, hidden: [] };
     FIELD.location = { name: "field_1586", code: "field_1591", type: "field_1592", status: "field_1593" };
     FIELD.transaction = {
       code: "field_1594", itemCode: "field_1599", sku: "field_1600", quantity: "field_1601",
@@ -455,6 +456,7 @@
   }
 
   const pilotNav = {
+    scanner: ["Scanner Menu", mountScanner],
     labels: ["Print Labels", mountLabels],
     lookup: ["Inventory Lookup", mountPilotLookup],
     onhand: ["Inventory On Hand", host => mountPilotGrid(host, "onhand")],
@@ -511,11 +513,10 @@
   }
 
   async function mountPilotLookup(host) {
-    host.innerHTML = base("Inventory Lookup", "ORFT1 PILOT", '<button type="button" data-open-labels>Print Labels</button>', "lookup");
+    host.innerHTML = base("Inventory Lookup", "ORFT1 PILOT", "", "lookup");
     const root = host.querySelector(".iw-shell");
     wirePilotNav(root, host, "lookup");
     wireRefresh(root, () => mountPilotLookup(host));
-    root.querySelector("[data-open-labels]").addEventListener("click", () => mountLabels(host));
     root.querySelector("[data-main]").innerHTML = `
       <form data-lookup-form class="iw-field-stack">
         <label for="iw-pilot-search">Scan or search vase</label>
@@ -1187,10 +1188,9 @@
   }
 
   async function mountLabels(host) {
-    host.innerHTML = base("Print Labels", "LABEL UI", productionPilot ? '<button type="button" data-open-lookup>Inventory Lookup</button>' : "", "labels");
+    host.innerHTML = base("Print Labels", "LABEL UI", "", "labels");
     const root = host.querySelector(".iw-shell");
     if (productionPilot) wirePilotNav(root, host, "labels");
-    root.querySelector("[data-open-lookup]")?.addEventListener("click", () => mountPilotLookup(host));
     wireRefresh(root, () => mountLabels(host));
     root.querySelector("[data-main]").innerHTML = `<div class="iw-field-stack"><label>Source<select data-source><option value="Price List">From Price List</option><option value="Receiving Transaction">From Receiving Transaction</option></select></label><label>Scan or search product<div class="iw-scan-control"><input data-search placeholder="Scan item code"><button data-add><span aria-hidden="true">▤</span> Scan</button></div></label></div><p class="iw-section-label">Print queue</p><section class="iw-compact-panel"><div data-queue></div><div class="iw-balance-total"><span>Total labels</span><strong data-total-labels>0</strong></div></section><button data-clear hidden>Clear queue</button><div class="iw-label-settings"><div class="iw-fixed-setting"><span>Label size</span><strong>${LABEL_SIZE}</strong></div><div class="iw-fixed-setting"><span>Printer</span><strong>${LABEL_PRINTER}</strong></div></div><p class="iw-section-label">Preview</p><div class="iw-label-preview" data-preview><span>Barcode preview</span></div><button data-print class="iw-success-button iw-full-button">Print Labels</button><button data-download-zpl type="button" class="iw-download-button iw-full-button">Download Zebra file (optional)</button><details class="iw-zebra-file"><summary>Download settings</summary><label>Printer resolution <select data-zpl-dpi><option value="300">300 dpi</option><option value="203">203 dpi</option></select></label><small>The separate .zpl file is for Zebra utilities; downloading it does not print. Use the resolution on the printer configuration label.</small></details><p class="iw-note">${printHelpText()} Print attempts are logged; printing never changes inventory.</p>`;
     status(root, "Loading live label sources...");
@@ -1327,9 +1327,9 @@
     } catch (error) { status(root, error.message || "Unable to load label sources.", true); }
   }
 
-  async function mountScanner(host) {
+  async function mountScanner(host, pilotScreen = "menu") {
     const params = new URLSearchParams(location.search);
-    const screen = params.get("screen") || "menu";
+    const screen = productionPilot ? pilotScreen : params.get("screen") || "menu";
     const transactionScreens = {
       receive: {
         eyebrow: "RECEIVE TRANSACTION", title: "Receive Stock", subtitle: "Warehouse Staff",
@@ -1368,7 +1368,8 @@
       ? base(config.title, config.eyebrow, "", "scanner")
       : base("Main Menu", "MENU UI", "", "scanner-menu");
     const root = host.querySelector(".iw-shell");
-    wireRefresh(root, () => mountScanner(host));
+    if (productionPilot) wirePilotNav(root, host, "scanner");
+    wireRefresh(root, () => mountScanner(host, pilotScreen));
     status(root, "Loading scanner...");
     try {
       const userRecord = await currentUserRecord();
@@ -1394,8 +1395,8 @@
         root.querySelector("[data-main]").innerHTML = `<div class="iw-main-menu">
           <button data-new-transaction class="iw-menu-card iw-menu-card-primary"><span class="iw-menu-icon">＋</span><span><strong>New Transaction</strong><small>Receive · Transfer · Usage · Damage · Adjust</small></span></button>
           <button data-route="/jong/ft-dev/inventory-lookup" class="iw-menu-card"><span class="iw-menu-icon">⌕</span><span><strong>Inventory Lookup</strong><small>Scan / search on-hand by location</small></span></button>
-          <button data-route="/jong/ft-dev/transfer-requests" class="iw-menu-card"><span class="iw-menu-icon">⇄</span><span><strong>Transfer Requests</strong><small>Create · approve · fulfill</small></span></button>
-          <button data-route="/jong/ft-dev/inventory-count" class="iw-menu-card"><span class="iw-menu-icon">▤</span><span><strong>Inventory Count</strong><small>Start or continue a cycle count</small></span></button>
+          <button data-route="/jong/ft-dev/transfer-requests" class="iw-menu-card" ${productionPilot ? "disabled" : ""}><span class="iw-menu-icon">⇄</span><span><strong>Transfer Requests</strong><small>${productionPilot ? "Not enabled in ORFT1 yet" : "Create · approve · fulfill"}</small></span></button>
+          <button data-route="/jong/ft-dev/inventory-count" class="iw-menu-card" ${productionPilot ? "disabled" : ""}><span class="iw-menu-icon">▤</span><span><strong>Inventory Count</strong><small>${productionPilot ? "Not enabled in ORFT1 yet" : "Start or continue a cycle count"}</small></span></button>
           <button data-route="/jong/ft-dev/print-labels" class="iw-menu-card"><span class="iw-menu-icon">◇</span><span><strong>Print Labels</strong><small>Print / reprint barcode labels</small></span></button>
           <button data-route="/jong/ft-dev/manager-analytics" class="iw-menu-card" data-reports><span class="iw-menu-icon">▥</span><span><strong>Reports & Dashboard</strong><small>Role-based dashboard & reports</small></span></button>
         </div>`;
@@ -1406,10 +1407,13 @@
           damage: isManager || isInventorist || isSales || isDev || !roles.length,
           adjust: isManager || isDev || !roles.length
         };
-        root.querySelector("[data-reports]").hidden = !(isManager || isDev || !roles.length);
+        root.querySelector("[data-reports]").hidden = productionPilot || !(isManager || isDev || !roles.length);
         root.querySelector("[data-main]").addEventListener("click", event => {
           const route = event.target.closest("[data-route]")?.dataset.route;
-          if (route) location.href = route;
+          if (!route) return;
+          if (!productionPilot) { location.href = route; return; }
+          if (route.endsWith("/inventory-lookup")) mountPilotLookup(host);
+          if (route.endsWith("/print-labels")) mountLabels(host);
         });
         root.querySelector("[data-new-transaction]").addEventListener("click", () => {
           const options = [
@@ -1424,7 +1428,12 @@
           const dialog = modal(root, "New Transaction", `<div class="iw-transaction-menu">${options}</div>`, `<button value="cancel">Close</button>`);
           dialog.querySelectorAll("[data-open-transaction]").forEach(button => {
             button.addEventListener("click", () => {
-              location.href = `/jong/ft-dev/scanner-menu?screen=${encodeURIComponent(button.dataset.openTransaction)}`;
+              if (productionPilot) {
+                dialog.close();
+                mountScanner(host, button.dataset.openTransaction);
+              } else {
+                location.href = `/jong/ft-dev/scanner-menu?screen=${encodeURIComponent(button.dataset.openTransaction)}`;
+              }
             });
           });
         });
@@ -1454,10 +1463,12 @@
         <label>${config.quantityLabel}<em>Required</em><input data-quantity class="iw-large-quantity" type="number" step="${config.direction === "adjust" ? "1" : "1"}" ${config.direction === "adjust" ? "" : "min=\"1\""} value="0"></label>
         ${extraField}
         ${substitutionField}
-        <button data-save-transaction class="iw-success-button iw-full-button">${config.saveLabel}</button>
+        ${productionPilot ? '<p class="iw-note">Preview only. Stock posting is not enabled in ORFT1.</p><button type="button" data-scanner-back>Back to Scanner Menu</button>' : ""}
+        <button data-save-transaction class="iw-success-button iw-full-button" ${productionPilot ? "disabled" : ""}>${config.saveLabel}</button>
         <div class="iw-auto-fields"><strong>Set automatically — not on screen</strong><span>Type = ${html(config.displayType || config.type)}</span><span>${html(config.autoLocation)}</span><span>Unit Cost = product cost</span><span>Date = now</span><span>Employee = me</span><span>No. = ${config.prefix}-####</span></div>
       </div>`;
       const sourceControl = root.querySelector("[data-source]") || root.querySelector("[data-location]");
+      root.querySelector("[data-scanner-back]")?.addEventListener("click", () => mountScanner(host));
       const destinationControl = root.querySelector("[data-destination]");
       const prefillLocation = params.get("location");
       if (prefillLocation) {
@@ -1481,7 +1492,12 @@
         root.querySelector("[data-product-on-hand]").textContent = number.format(onHand());
         status(root, "");
       };
-      const findScannedProduct = () => renderProduct(findProduct(state.products, root.querySelector("[data-product-search]").value));
+      const findScannedProduct = () => {
+        try {
+          const query = root.querySelector("[data-product-search]").value;
+          renderProduct(productionPilot ? findPilotProduct(state.products, query) : findProduct(state.products, query));
+        } catch (error) { status(root, error.message, true); }
+      };
       root.querySelector("[data-product-find]").addEventListener("click", findScannedProduct);
       root.querySelector("[data-product-search]").addEventListener("keydown", event => {
         if (event.key === "Enter") {
@@ -1501,6 +1517,7 @@
       if (params.get("reference") && root.querySelector("[data-extra]")) root.querySelector("[data-extra]").value = params.get("reference");
 
       root.querySelector("[data-save-transaction]").addEventListener("click", async () => {
+        if (productionPilot) return;
         if (!state.selected) return status(root, "Scan a valid product first.", true);
         const quantity = numeric(root.querySelector("[data-quantity]").value);
         if (!quantity || (config.direction !== "adjust" && quantity < 0)) return status(root, "Enter a valid non-zero quantity.", true);
@@ -1568,14 +1585,17 @@
 
   function mount(name) {
     const config = PAGE[name];
+    if (!config.host) return;
     if (productionPilot && globalThis.location.pathname.replace(/\/$/, "") !== pilotPath) return;
     if (!document.getElementById(config.scene)) return;
     const host = document.getElementById(config.host);
     if (!host || host.querySelector(".iw-shell")) return;
+    if (productionPilot) { mountScanner(host); return; }
     ({ lookup: mountLookup, transfers: mountTransfers, counts: mountCounts, labels: mountLabels, scanner: mountScanner })[name](host);
   }
   function register() {
     Object.entries(PAGE).forEach(([name, config]) => {
+      if (!config.host) return;
       globalThis.Knack?.on?.(`page:render:${config.scene}`, () => mount(name));
       globalThis.Knack?.on?.(`view:render:${config.host}`, () => mount(name));
       mount(name);
