@@ -1398,7 +1398,7 @@
           <button data-route="/jong/ft-dev/transfer-requests" class="iw-menu-card" ${productionPilot ? "disabled" : ""}><span class="iw-menu-icon">⇄</span><span><strong>Transfer Requests</strong><small>${productionPilot ? "Not enabled in ORFT1 yet" : "Create · approve · fulfill"}</small></span></button>
           <button data-route="/jong/ft-dev/inventory-count" class="iw-menu-card" ${productionPilot ? "disabled" : ""}><span class="iw-menu-icon">▤</span><span><strong>Inventory Count</strong><small>${productionPilot ? "Not enabled in ORFT1 yet" : "Start or continue a cycle count"}</small></span></button>
           <button data-route="/jong/ft-dev/print-labels" class="iw-menu-card"><span class="iw-menu-icon">◇</span><span><strong>Print Labels</strong><small>Print / reprint barcode labels</small></span></button>
-          <button data-route="/jong/ft-dev/manager-analytics" class="iw-menu-card" data-reports><span class="iw-menu-icon">▥</span><span><strong>Reports & Dashboard</strong><small>Role-based dashboard & reports</small></span></button>
+          ${productionPilot ? "" : '<button data-route="/jong/ft-dev/manager-analytics" class="iw-menu-card" data-reports><span class="iw-menu-icon">▥</span><span><strong>Reports &amp; Dashboard</strong><small>Role-based dashboard &amp; reports</small></span></button>'}
         </div>`;
         const allowed = {
           receive: isManager || isInventorist || isDev || !roles.length,
@@ -1407,7 +1407,8 @@
           damage: isManager || isInventorist || isSales || isDev || !roles.length,
           adjust: isManager || isDev || !roles.length
         };
-        root.querySelector("[data-reports]").hidden = productionPilot || !(isManager || isDev || !roles.length);
+        const reports = root.querySelector("[data-reports]");
+        if (reports) reports.hidden = !(isManager || isDev || !roles.length);
         root.querySelector("[data-main]").addEventListener("click", event => {
           const route = event.target.closest("[data-route]")?.dataset.route;
           if (!route) return;
@@ -1422,7 +1423,7 @@
             ["usage", "Record Usage", "Deduct inventory used on an order"],
             ["damage", "Report Damage", "Write off damaged inventory"],
             ["adjust", "Adjust Inventory", "Correct the recorded quantity"]
-          ].filter(([key]) => allowed[key]).map(([key, label, description]) =>
+          ].filter(([key]) => productionPilot || allowed[key]).map(([key, label, description]) =>
             `<button type="button" data-open-transaction="${key}"><strong>${label}</strong><span>${description}</span></button>`
           ).join("");
           const dialog = modal(root, "New Transaction", `<div class="iw-transaction-menu">${options}</div>`, `<button value="cancel">Close</button>`);
