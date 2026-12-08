@@ -113,6 +113,7 @@
       addRequest: { scene: "scene_4060", view: "view_7021" },
       hidden: []
     };
+    PAGE.receiving = { scene: "scene_4057", view: "view_7022", hidden: [] };
     FIELD.request = {
       code: "field_1618", notes: "field_1643", status: "field_1644", source: "field_1645",
       destination: "field_1646", needed: "field_1647"
@@ -336,6 +337,16 @@
 
   function pilotRequestAllowed(view, options = {}) {
     if (!options.method) return [PAGE.labels.items, PAGE.labels.locations, PAGE.labels.ledger, PAGE.labels.categories, PAGE.transfers.requests].includes(view);
+    if (options.method === "POST" && view === PAGE.receiving && !options.id) {
+      const keys = FIELD.transaction;
+      const allowed = new Set([keys.code, keys.itemCode, keys.sku, keys.quantity, keys.destination, keys.reference]);
+      const body = options.body;
+      return body != null && Object.keys(body).every(key => allowed.has(key)) &&
+        /^RCV-[a-f0-9-]{36}$/i.test(body[keys.code] || "") && /^[a-f0-9]{24}$/i.test(body[keys.destination] || "") &&
+        typeof body[keys.sku] === "string" && !!body[keys.sku].trim() &&
+        typeof body[keys.itemCode] === "string" && !!body[keys.itemCode].trim() &&
+        Number.isSafeInteger(body[keys.quantity]) && body[keys.quantity] > 0;
+    }
     if (options.method !== "POST" || view !== PAGE.transfers.addRequest || options.id) return false;
     const allowed = new Set([FIELD.request.code, FIELD.request.notes, FIELD.request.source, FIELD.request.destination, FIELD.request.needed]);
     return options.body != null && Object.keys(options.body).every(key => allowed.has(key));
@@ -1566,13 +1577,27 @@
         <div class="iw-auto-fields"><strong>Set automatically — not on screen</strong><span>Type = ${html(config.displayType || config.type)}</span><span>${html(config.autoLocation)}</span><span>Unit Cost = product cost</span><span>Date = now</span><span>Employee = me</span><span>No. = ${config.prefix}-####</span></div>
       </div>`;
       const sourceControl = root.querySelector("[data-source]") || root.querySelector("[data-location]");
+      const receiveButton = root.querySelector("[data-save-transaction]");
+      let canReceive = false;
+      let pendingReceipt = null;
+      if (productionPilot && screen === "receive") {
+        try {
+          await records(PAGE.transfers.requests);
+          canReceive = true;
+          receiveButton.disabled = false;
+          root.querySelector(".iw-note").textContent = "Manager pilot: receipts add stock at the destination you select.";
+        } catch {
+          root.querySelector(".iw-note").textContent = "Receiving is available to Managers in this pilot.";
+        }
+        if (sourceControl) sourceControl.value = "";
+      }
       root.querySelector("[data-scanner-back]")?.addEventListener("click", () => openPilotRoute(host, "scanner"));
       const destinationControl = root.querySelector("[data-destination]");
       const prefillLocation = params.get("location");
       if (prefillLocation) {
         const match = state.locations.find(row => row.name === prefillLocation || row.id === prefillLocation);
         if (match && sourceControl) sourceControl.value = match.id;
-      } else if (sourceControl && state.locations[0]) {
+      } else if (sourceControl && state.locations[0] && !(productionPilot && screen === "receive")) {
         sourceControl.value = state.locations[0].id;
       }
       const onHand = () => {
@@ -1583,6 +1608,7 @@
           .find(row => row.name === locationRow?.name)?.onHand || 0;
       };
       const renderProduct = product => {
+        state.selected = null;
         if (!product) return status(root, "No live Price List item matched that scan.", true);
         state.selected = product;
         root.querySelector("[data-product-name]").textContent = product.name;
@@ -1591,12 +1617,14 @@
         status(root, "");
       };
       const findScannedProduct = () => {
+        state.selected = null;
         try {
           const query = root.querySelector("[data-product-search]").value;
           renderProduct(productionPilot ? findPilotProduct(state.products, query) : findProduct(state.products, query));
         } catch (error) { status(root, error.message, true); }
       };
       root.querySelector("[data-product-find]").addEventListener("click", findScannedProduct);
+      root.querySelector("[data-product-search]").addEventListener("input", () => { state.selected = null; });
       root.querySelector("[data-product-search]").addEventListener("keydown", event => {
         if (event.key === "Enter") {
           event.preventDefault();
@@ -1609,13 +1637,40 @@
       const prefillSku = params.get("sku");
       if (prefillSku) {
         root.querySelector("[data-product-search]").value = prefillSku;
-        renderProduct(findProduct(state.products, prefillSku));
+        if (productionPilot) findScannedProduct(); else renderProduct(findProduct(state.products, prefillSku));
       }
       if (params.get("qty")) root.querySelector("[data-quantity]").value = params.get("qty");
       if (params.get("reference") && root.querySelector("[data-extra]")) root.querySelector("[data-extra]").value = params.get("reference");
 
       root.querySelector("[data-save-transaction]").addEventListener("click", async () => {
-        if (productionPilot) return;
+        if (productionPilot) {
+          if (!canReceive || screen !== "receive" || receiveButton.disabled) return;
+          const product = state.selected;
+          const quantity = Number(root.querySelector("[data-quantity]").value);
+          const destination = sourceControl?.value;
+          if (!product?.sku || state.products.filter(p => p.sku.toLowerCase() === product.sku.toLowerCase()).length !== 1) return status(root, "Scan a product with a unique OR item code.", true);
+          if (!state.locations.some(row => row.id === destination && String(row.status).toLowerCase() === "active" && String(row.type).toLowerCase() !== "staging")) return status(root, "Select an active receiving location.", true);
+          if (!Number.isSafeInteger(quantity) || quantity <= 0) return status(root, "Enter a positive whole quantity.", true);
+          const k = FIELD.transaction;
+          const fields = { [k.itemCode]: product.barcode || product.sku, [k.sku]: product.sku, [k.quantity]: quantity, [k.destination]: destination, [k.reference]: root.querySelector("[data-extra]").value.trim() };
+          const fingerprint = JSON.stringify(fields);
+          if (pendingReceipt && pendingReceipt.fingerprint !== fingerprint) return status(root, "The prior receipt may have saved. Check the ledger before changing its details.", true);
+          pendingReceipt ||= { fingerprint, code: `RCV-${crypto.randomUUID()}` };
+          receiveButton.disabled = true;
+          status(root, "Saving receipt…");
+          try {
+            await create(PAGE.receiving, { ...fields, [k.code]: pendingReceipt.code });
+            pendingReceipt = null;
+            root.querySelector("[data-quantity]").value = "0";
+            state.selected = null;
+            root.querySelector("[data-product-search]").value = "";
+            for (const key of ["name", "code", "on-hand"]) root.querySelector(`[data-product-${key}]`).textContent = "—";
+            status(root, "Receipt saved. Refresh to see updated on-hand stock.");
+          } catch (error) {
+            status(root, `${error.message} Check the ledger before starting a different receipt.`, true);
+          } finally { receiveButton.disabled = false; }
+          return;
+        }
         if (!state.selected) return status(root, "Scan a valid product first.", true);
         const quantity = numeric(root.querySelector("[data-quantity]").value);
         if (!quantity || (config.direction !== "adjust" && quantity < 0)) return status(root, "Enter a valid non-zero quantity.", true);

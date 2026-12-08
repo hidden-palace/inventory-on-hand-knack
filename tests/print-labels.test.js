@@ -77,6 +77,17 @@ test("ORFT1 custom transfer intake only writes the permitted request header fiel
   assert.equal(pilotRequestAllowed(PAGE.labels.ledger, { method: "POST", body: {} }), false);
 });
 
+test("ORFT1 receiving sends only positive receipts to the dedicated form", () => {
+  const { PAGE, pilotRequestAllowed } = loadLabelCode("Windows", true);
+  const body = { field_1594: "RCV-4d3e2b1a-7766-4554-a333-111122223333", field_1599: "ABC", field_1600: "ABC", field_1601: 2, field_1604: "a".repeat(24) };
+  const allowed = (fields, view = PAGE.receiving) => pilotRequestAllowed(view, { method: "POST", body: fields });
+  assert.equal(allowed(body), true);
+  assert.equal(allowed({ ...body, field_1601: -1 }), false);
+  assert.equal(allowed({ ...body, field_1602: "Inventory Transfer" }), false);
+  assert.equal(allowed({ ...body, field_1603: "a".repeat(24) }), false);
+  assert.equal(allowed(body, PAGE.labels.ledger), false);
+});
+
 test("ORFT1 scanner rejects a shared supplier code and accepts a unique variant code", () => {
   const { findPilotProduct } = loadLabelCode();
   const small = { name: "Small pot", sku: "POT-S", supplierItemCode: "11004" };
