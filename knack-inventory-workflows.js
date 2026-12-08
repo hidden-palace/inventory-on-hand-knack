@@ -509,6 +509,8 @@
   };
 
   const pilotTransactionScreens = ["receive", "transfer", "usage", "damage", "adjust"];
+  // Match the ORFT2 scanner workflow, not the Builder/reference navigation.
+  const pilotScannerSections = ["scanner", "lookup", "transfers", "labels"];
 
   function resolvePilotRoute(search) {
     const params = new URLSearchParams(search);
@@ -537,8 +539,10 @@
   function wirePilotNav(root, host, selected) {
     const nav = document.createElement("select");
     nav.setAttribute("aria-label", "Inventory menu");
-    nav.innerHTML = Object.entries(pilotNav).map(([key, [title]]) =>
-      `<option value="${key}"${key === selected ? " selected" : ""}>${html(title)}</option>`
+    const currentReference = pilotScannerSections.includes(selected) ? "" :
+      `<option value="" selected disabled>${html(pilotNav[selected][0])}</option>`;
+    nav.innerHTML = currentReference + pilotScannerSections.map(key =>
+      `<option value="${key}"${key === selected ? " selected" : ""}>${html(pilotNav[key][0])}</option>`
     ).join("");
     root.querySelector(".iw-topbar-actions").prepend(nav);
     nav.addEventListener("change", () => openPilotRoute(host, nav.value));
