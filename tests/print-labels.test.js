@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 
 const source = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "knack-inventory-workflows.js"), "utf8");
 const styles = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "knack-inventory-workflows.css"), "utf8");
-const instrumented = source.replace(/\}\)\(\);\s*$/, "globalThis.labelTest = { LABEL_SIZE, LABEL_PRINTER, printLabels, labelSheetMarkup, zebraLabelFile, findPilotMatches, findPilotProduct, balancesFor, transferPostingCode }; })();");
+const instrumented = source.replace(/\}\)\(\);\s*$/, "globalThis.labelTest = { LABEL_SIZE, LABEL_PRINTER, printLabels, labelSheetMarkup, zebraLabelFile, findPilotMatches, findPilotProduct, balancesFor, transferPostingCode, pilotRequestAllowed, PAGE }; })();");
 
 test("request fulfillment uses the same ledger key on retries", () => {
   const { transferPostingCode } = loadLabelCode();
@@ -17,11 +17,12 @@ test("request fulfillment uses the same ledger key on retries", () => {
   assert.throws(() => transferPostingCode(request, "unsaved"));
 });
 
-function loadLabelCode(userAgent = "Windows") {
+function loadLabelCode(userAgent = "Windows", production = false) {
   const nodes = new Map();
   const listeners = new Map();
   const classes = new Set();
   const context = {
+    location: production ? { pathname: "/jong/orchid-republic-flower-ticket/inventory-scanner-pilot" } : undefined,
     navigator: { userAgent, maxTouchPoints: 0 },
     document: {
       createElement: () => ({ textContent: "", innerHTML: "", remove() { nodes.delete(this.id); } }),
@@ -44,6 +45,15 @@ function loadLabelCode(userAgent = "Windows") {
   vm.runInNewContext(instrumented, context);
   return { ...context.labelTest, context, nodes, listeners, classes };
 }
+
+test("ORFT1 custom transfer intake only writes the permitted request header fields", () => {
+  const { PAGE, pilotRequestAllowed } = loadLabelCode("Windows", true);
+  assert.equal(pilotRequestAllowed(PAGE.transfers.requests), true);
+  assert.equal(pilotRequestAllowed(PAGE.transfers.addRequest, { method: "POST", body: { field_1618: "TR-TEST", field_1643: "Notes" } }), true);
+  assert.equal(pilotRequestAllowed(PAGE.transfers.addRequest, { method: "POST", body: { field_1644: "Approved" } }), false);
+  assert.equal(pilotRequestAllowed(PAGE.transfers.addRequest, { method: "PUT", id: "1", body: { field_1643: "Notes" } }), false);
+  assert.equal(pilotRequestAllowed(PAGE.labels.ledger, { method: "POST", body: {} }), false);
+});
 
 test("ORFT1 scanner rejects a shared supplier code and accepts a unique variant code", () => {
   const { findPilotProduct } = loadLabelCode();

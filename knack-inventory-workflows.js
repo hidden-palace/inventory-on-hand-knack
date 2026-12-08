@@ -108,6 +108,15 @@
     PAGE.labels.ledger = { scene: "scene_4055", view: "view_7015" };
     PAGE.labels.categories = { scene: "scene_4055", view: "view_7016" };
     PAGE.lookup = { items: PAGE.labels.items, transactions: PAGE.labels.ledger, locations: PAGE.labels.locations, hidden: [] };
+    PAGE.transfers = {
+      requests: { scene: "scene_4057", view: "view_7018" },
+      addRequest: { scene: "scene_4060", view: "view_7021" },
+      hidden: []
+    };
+    FIELD.request = {
+      code: "field_1618", notes: "field_1643", status: "field_1644", source: "field_1645",
+      destination: "field_1646", needed: "field_1647"
+    };
     FIELD.location = { name: "field_1586", code: "field_1591", type: "field_1592", status: "field_1593" };
     FIELD.transaction = {
       code: "field_1594", itemCode: "field_1599", sku: "field_1600", quantity: "field_1601",
@@ -277,9 +286,7 @@
   }
   async function request(view, options = {}) {
     if (!view?.scene || !view?.view) throw new Error("This Knack view has not been configured.");
-    if (productionPilot && (options.method || ![PAGE.labels.items, PAGE.labels.locations, PAGE.labels.ledger, PAGE.labels.categories].includes(view))) {
-      throw new Error("The ORFT1 pilot is read-only.");
-    }
+    if (productionPilot && !pilotRequestAllowed(view, options)) throw new Error("This inventory action is not connected in ORFT1.");
     const userToken = await token();
     if (productionPilot && !userToken) throw new Error("Sign in to access the ORFT1 inventory catalog.");
     const id = options.id ? `/${options.id}` : "";
@@ -304,6 +311,13 @@
       throw new Error(message);
     }
     return options.method ? payload : (payload.records || []);
+  }
+
+  function pilotRequestAllowed(view, options = {}) {
+    if (!options.method) return [PAGE.labels.items, PAGE.labels.locations, PAGE.labels.ledger, PAGE.labels.categories, PAGE.transfers.requests].includes(view);
+    if (options.method !== "POST" || view !== PAGE.transfers.addRequest || options.id) return false;
+    const allowed = new Set([FIELD.request.code, FIELD.request.notes, FIELD.request.source, FIELD.request.destination, FIELD.request.needed]);
+    return options.body != null && Object.keys(options.body).every(key => allowed.has(key));
   }
   const records = (view, filters) => request(view, { filters });
   const create = (view, body) => request(view, { method: "POST", body });
@@ -464,6 +478,7 @@
 
   const pilotNav = {
     scanner: ["Scanner Menu", mountScanner],
+    transfers: ["Transfer Requests", mountTransfers],
     labels: ["Print Labels", mountLabels],
     lookup: ["Inventory Lookup", mountPilotLookup],
     onhand: ["Inventory On Hand", host => mountPilotGrid(host, "onhand")],
@@ -670,8 +685,9 @@
   async function mountTransfers(host) {
     host.innerHTML = base("Transfer Requests", "TRANSFER REQUEST UI", "", "transfers");
     const root = host.querySelector(".iw-shell");
+    if (productionPilot) wirePilotNav(root, host, "transfers");
     wireRefresh(root, () => reload(state.selected?.id));
-    root.querySelector("[data-main]").innerHTML = `<p class="iw-section-label">Open requests</p><div data-request-list class="iw-request-list"></div><section data-detail><div class="iw-empty">Select a transfer request.</div></section><button data-new class="iw-primary iw-full-button">+ New Request</button>`;
+    root.querySelector("[data-main]").innerHTML = `<p class="iw-section-label">Open requests</p><div data-request-list class="iw-request-list"></div><section data-detail><div class="iw-empty">Select a transfer request.</div></section>${productionPilot ? '<p class="iw-note">Manager staging: request headers only. Item entry, approval and fulfillment are not enabled here.</p>' : ""}<button data-new class="iw-primary iw-full-button" ${productionPilot ? "disabled" : ""}>+ New Request</button>`;
     const state = {
       requests: [], lines: [], products: [], transactions: [], locations: [], selected: null,
       user: null, access: { roles: [], canApproveTransfers: false, canFulfillTransfers: false }
@@ -680,7 +696,7 @@
       status(root, "Loading live transfer requests...");
       try {
         const [requestsRows, lineRows, productRows, txRows, locationRows, userRecord] = await Promise.all([
-          records(PAGE.transfers.requests), records(PAGE.transfers.lines), records(PAGE.lookup.items),
+          records(PAGE.transfers.requests), productionPilot ? [] : records(PAGE.transfers.lines), records(PAGE.lookup.items),
           records(PAGE.lookup.transactions), records(PAGE.lookup.locations), currentUserRecord()
         ]);
         state.requests = requestsRows;
@@ -696,6 +712,7 @@
         root.querySelector("[data-subtitle]").textContent = `${userName} · ${state.locations[0]?.name || "Inventory"} · ${roleLabel}`;
         renderList();
         renderDetail();
+        root.querySelector("[data-new]").disabled = false;
         status(root, "");
       } catch (error) {
         status(root, error.message || "Unable to load transfer requests.", true);
@@ -722,13 +739,13 @@
       const isSubmitted = requestStatus.toLowerCase() === "submitted";
       const isApproved = requestStatus.toLowerCase() === "approved";
       const shortage = lines.some(line => numeric(raw(line, FIELD.requestLine.available)) < numeric(raw(line, FIELD.requestLine.requested)));
-      const decisionActions = isSubmitted && state.access.canApproveTransfers
+      const decisionActions = !productionPilot && isSubmitted && state.access.canApproveTransfers
         ? `<div class="iw-actions iw-decision-actions"><button data-reject>Decline</button><button data-approve class="iw-success-button">Approve</button></div>`
         : "";
-      const fulfillAction = isApproved && state.access.canFulfillTransfers
+      const fulfillAction = !productionPilot && isApproved && state.access.canFulfillTransfers
         ? `<button data-fulfill class="iw-success-button iw-full-button">Process Approved Transfer</button>`
         : "";
-      const addLineAction = isSubmitted
+      const addLineAction = !productionPilot && isSubmitted
         ? `<button data-line class="iw-secondary-full">Add Item</button>`
         : "";
       const workflowMessage = requestStatus === "Fulfilled"
@@ -905,17 +922,23 @@
         const destination = dialog.querySelector("[data-destination]").value;
         if (!source || !destination || source === destination) return status(root, "Choose two different locations.", true);
         try {
-          const user = await currentUser();
-          const created = await create(PAGE.transfers.addRequest, {
+          const body = {
             [FIELD.request.code]: code("TR"),
             [FIELD.request.source]: source,
             [FIELD.request.destination]: destination,
-            [FIELD.request.status]: "Submitted",
             [FIELD.request.needed]: knackDate(dialog.querySelector("[data-needed]").value || new Date()),
-            [FIELD.request.requestedBy]: user,
-            [FIELD.request.requestedDate]: knackDate(),
             [FIELD.request.notes]: dialog.querySelector("[data-notes]").value
-          });
+          };
+          if (!productionPilot) {
+            body[FIELD.request.status] = "Submitted";
+            body[FIELD.request.requestedBy] = await currentUser();
+            body[FIELD.request.requestedDate] = knackDate();
+          }
+          const save = dialog.querySelector("[data-save]");
+          save.disabled = true;
+          let created;
+          try { created = await create(PAGE.transfers.addRequest, body); }
+          finally { save.disabled = false; }
           dialog.close();
           await reload(created.record?.id || created.id);
         } catch (error) { status(root, error.message, true); }
@@ -1415,7 +1438,7 @@
         root.querySelector("[data-main]").innerHTML = `<div class="iw-main-menu">
           <button data-new-transaction class="iw-menu-card iw-menu-card-primary"><span class="iw-menu-icon">＋</span><span><strong>New Transaction</strong><small>Receive · Transfer · Usage · Damage · Adjust</small></span></button>
           <button data-route="/jong/ft-dev/inventory-lookup" class="iw-menu-card"><span class="iw-menu-icon">⌕</span><span><strong>Inventory Lookup</strong><small>Scan / search on-hand by location</small></span></button>
-          <button data-route="/jong/ft-dev/transfer-requests" class="iw-menu-card" ${productionPilot ? "disabled" : ""}><span class="iw-menu-icon">⇄</span><span><strong>Transfer Requests</strong><small>${productionPilot ? "Not enabled in ORFT1 yet" : "Create · approve · fulfill"}</small></span></button>
+          <button data-route="/jong/ft-dev/transfer-requests" class="iw-menu-card"><span class="iw-menu-icon">⇄</span><span><strong>Transfer Requests</strong><small>${productionPilot ? "Manager staging" : "Create · approve · fulfill"}</small></span></button>
           <button data-route="/jong/ft-dev/inventory-count" class="iw-menu-card" ${productionPilot ? "disabled" : ""}><span class="iw-menu-icon">▤</span><span><strong>Inventory Count</strong><small>${productionPilot ? "Not enabled in ORFT1 yet" : "Start or continue a cycle count"}</small></span></button>
           <button data-route="/jong/ft-dev/print-labels" class="iw-menu-card"><span class="iw-menu-icon">◇</span><span><strong>Print Labels</strong><small>Print / reprint barcode labels</small></span></button>
           ${productionPilot ? "" : '<button data-route="/jong/ft-dev/manager-analytics" class="iw-menu-card" data-reports><span class="iw-menu-icon">▥</span><span><strong>Reports &amp; Dashboard</strong><small>Role-based dashboard &amp; reports</small></span></button>'}
@@ -1435,6 +1458,7 @@
           if (!productionPilot) { location.href = route; return; }
           if (route.endsWith("/inventory-lookup")) mountPilotLookup(host);
           if (route.endsWith("/print-labels")) mountLabels(host);
+          if (route.endsWith("/transfer-requests")) mountTransfers(host);
         });
         root.querySelector("[data-new-transaction]").addEventListener("click", () => {
           const options = [
