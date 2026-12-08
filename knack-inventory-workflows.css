@@ -856,6 +856,29 @@ body:has(#scene_481, #scene_482, #scene_483, #scene_484, #scene_488) #root {
   letter-spacing: -.01em;
 }
 .iw-topbar h1 { color: var(--or-white); }
+#scene_4055 .iw-topbar:has(select[aria-label="Inventory menu"]) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, auto);
+  align-items: start;
+}
+#scene_4055 .iw-topbar-actions {
+  position: static;
+  max-width: 100%;
+  justify-content: flex-end;
+}
+#scene_4055 .iw-topbar-actions select {
+  width: min(13rem, 100%);
+  min-width: 0;
+  min-height: 44px;
+  font-size: 16px;
+}
+#scene_4055 .iw-topbar h1, #scene_4055 .iw-subtitle { overflow-wrap: anywhere; }
+@media (max-width: 620px) {
+  #scene_4055 .iw-topbar:has(select[aria-label="Inventory menu"]) { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  #scene_4055 .iw-topbar-actions { display: grid; grid-template-columns: minmax(0, 1fr) 44px; }
+  #scene_4055 .iw-topbar-actions select { width: 100%; }
+  #scene_4055 .iw-topbar-actions .iw-refresh-button { width: 44px !important; min-height: 44px !important; }
+}
 .iw-topbar .iw-eyebrow { color: var(--or-pink); letter-spacing: .10em; }
 .iw-subtitle { color: #f3ece8; }
 .iw-refresh-button,

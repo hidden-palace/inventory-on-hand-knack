@@ -487,6 +487,32 @@
     categories: ["Categories", host => mountPilotGrid(host, "categories")]
   };
 
+  const pilotTransactionScreens = ["receive", "transfer", "usage", "damage", "adjust"];
+
+  function resolvePilotRoute(search) {
+    const params = new URLSearchParams(search);
+    const screen = params.get("inventory");
+    const section = Object.hasOwn(pilotNav, screen) ? screen : "scanner";
+    const requestedChild = params.get("transaction");
+    const child = section === "scanner" && pilotTransactionScreens.includes(requestedChild) ? requestedChild : null;
+    return { section, child };
+  }
+
+  function renderPilotRoute(host) {
+    const { section, child } = resolvePilotRoute(location.search);
+    if (section === "scanner") return mountScanner(host, child || "menu");
+    return pilotNav[section][1](host);
+  }
+
+  function openPilotRoute(host, section, child = null) {
+    const url = new URL(location.href);
+    url.searchParams.set("inventory", section);
+    if (child) url.searchParams.set("transaction", child);
+    else url.searchParams.delete("transaction");
+    if (url.href !== location.href) history.pushState(null, "", url);
+    return renderPilotRoute(host);
+  }
+
   function wirePilotNav(root, host, selected) {
     const nav = document.createElement("select");
     nav.setAttribute("aria-label", "Inventory menu");
@@ -494,7 +520,7 @@
       `<option value="${key}"${key === selected ? " selected" : ""}>${html(title)}</option>`
     ).join("");
     root.querySelector(".iw-topbar-actions").prepend(nav);
-    nav.addEventListener("change", () => pilotNav[nav.value]?.[1](host));
+    nav.addEventListener("change", () => openPilotRoute(host, nav.value));
   }
 
   async function mountPilotGrid(host, key) {
@@ -1439,7 +1465,7 @@
           <button data-new-transaction class="iw-menu-card iw-menu-card-primary"><span class="iw-menu-icon">＋</span><span><strong>New Transaction</strong><small>Receive · Transfer · Usage · Damage · Adjust</small></span></button>
           <button data-route="/jong/ft-dev/inventory-lookup" class="iw-menu-card"><span class="iw-menu-icon">⌕</span><span><strong>Inventory Lookup</strong><small>Scan / search on-hand by location</small></span></button>
           <button data-route="/jong/ft-dev/transfer-requests" class="iw-menu-card"><span class="iw-menu-icon">⇄</span><span><strong>Transfer Requests</strong><small>${productionPilot ? "Manager staging" : "Create · approve · fulfill"}</small></span></button>
-          <button data-route="/jong/ft-dev/inventory-count" class="iw-menu-card" ${productionPilot ? "disabled" : ""}><span class="iw-menu-icon">▤</span><span><strong>Inventory Count</strong><small>${productionPilot ? "Not enabled in ORFT1 yet" : "Start or continue a cycle count"}</small></span></button>
+          ${productionPilot ? "" : '<button data-route="/jong/ft-dev/inventory-count" class="iw-menu-card"><span class="iw-menu-icon">▤</span><span><strong>Inventory Count</strong><small>Start or continue a cycle count</small></span></button>'}
           <button data-route="/jong/ft-dev/print-labels" class="iw-menu-card"><span class="iw-menu-icon">◇</span><span><strong>Print Labels</strong><small>Print / reprint barcode labels</small></span></button>
           ${productionPilot ? "" : '<button data-route="/jong/ft-dev/manager-analytics" class="iw-menu-card" data-reports><span class="iw-menu-icon">▥</span><span><strong>Reports &amp; Dashboard</strong><small>Role-based dashboard &amp; reports</small></span></button>'}
         </div>`;
@@ -1456,9 +1482,9 @@
           const route = event.target.closest("[data-route]")?.dataset.route;
           if (!route) return;
           if (!productionPilot) { location.href = route; return; }
-          if (route.endsWith("/inventory-lookup")) mountPilotLookup(host);
-          if (route.endsWith("/print-labels")) mountLabels(host);
-          if (route.endsWith("/transfer-requests")) mountTransfers(host);
+          if (route.endsWith("/inventory-lookup")) openPilotRoute(host, "lookup");
+          if (route.endsWith("/print-labels")) openPilotRoute(host, "labels");
+          if (route.endsWith("/transfer-requests")) openPilotRoute(host, "transfers");
         });
         root.querySelector("[data-new-transaction]").addEventListener("click", () => {
           const options = [
@@ -1475,7 +1501,7 @@
             button.addEventListener("click", () => {
               if (productionPilot) {
                 dialog.close();
-                mountScanner(host, button.dataset.openTransaction);
+                openPilotRoute(host, "scanner", button.dataset.openTransaction);
               } else {
                 location.href = `/jong/ft-dev/scanner-menu?screen=${encodeURIComponent(button.dataset.openTransaction)}`;
               }
@@ -1513,7 +1539,7 @@
         <div class="iw-auto-fields"><strong>Set automatically — not on screen</strong><span>Type = ${html(config.displayType || config.type)}</span><span>${html(config.autoLocation)}</span><span>Unit Cost = product cost</span><span>Date = now</span><span>Employee = me</span><span>No. = ${config.prefix}-####</span></div>
       </div>`;
       const sourceControl = root.querySelector("[data-source]") || root.querySelector("[data-location]");
-      root.querySelector("[data-scanner-back]")?.addEventListener("click", () => mountScanner(host));
+      root.querySelector("[data-scanner-back]")?.addEventListener("click", () => openPilotRoute(host, "scanner"));
       const destinationControl = root.querySelector("[data-destination]");
       const prefillLocation = params.get("location");
       if (prefillLocation) {
@@ -1635,10 +1661,15 @@
     if (!document.getElementById(config.scene)) return;
     const host = document.getElementById(config.host);
     if (!host || host.querySelector(".iw-shell")) return;
-    if (productionPilot) { mountScanner(host); return; }
+    if (productionPilot) { renderPilotRoute(host); return; }
     ({ lookup: mountLookup, transfers: mountTransfers, counts: mountCounts, labels: mountLabels, scanner: mountScanner })[name](host);
   }
   function register() {
+    if (productionPilot) globalThis.addEventListener("popstate", () => {
+      if (location.pathname.replace(/\/$/, "") !== pilotPath) return;
+      const host = document.getElementById(PAGE.labels.host);
+      if (host) renderPilotRoute(host);
+    });
     Object.entries(PAGE).forEach(([name, config]) => {
       if (!config.host) return;
       globalThis.Knack?.on?.(`page:render:${config.scene}`, () => mount(name));

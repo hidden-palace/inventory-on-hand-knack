@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 
 const source = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "knack-inventory-workflows.js"), "utf8");
 const styles = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "knack-inventory-workflows.css"), "utf8");
-const instrumented = source.replace(/\}\)\(\);\s*$/, "globalThis.labelTest = { LABEL_SIZE, LABEL_PRINTER, printLabels, labelSheetMarkup, zebraLabelFile, findPilotMatches, findPilotProduct, balancesFor, transferPostingCode, pilotRequestAllowed, PAGE }; })();");
+const instrumented = source.replace(/\}\)\(\);\s*$/, "globalThis.labelTest = { LABEL_SIZE, LABEL_PRINTER, printLabels, labelSheetMarkup, zebraLabelFile, findPilotMatches, findPilotProduct, balancesFor, transferPostingCode, pilotRequestAllowed, resolvePilotRoute, PAGE }; })();");
 
 test("request fulfillment uses the same ledger key on retries", () => {
   const { transferPostingCode } = loadLabelCode();
@@ -22,6 +22,7 @@ function loadLabelCode(userAgent = "Windows", production = false) {
   const listeners = new Map();
   const classes = new Set();
   const context = {
+    URLSearchParams,
     location: production ? { pathname: "/jong/orchid-republic-flower-ticket/inventory-scanner-pilot" } : undefined,
     navigator: { userAgent, maxTouchPoints: 0 },
     document: {
@@ -45,6 +46,15 @@ function loadLabelCode(userAgent = "Windows", production = false) {
   vm.runInNewContext(instrumented, context);
   return { ...context.labelTest, context, nodes, listeners, classes };
 }
+
+test("ORFT1 route keeps transaction screens under Scanner Menu and rejects unknown screens", () => {
+  const { resolvePilotRoute } = loadLabelCode();
+  const route = search => JSON.parse(JSON.stringify(resolvePilotRoute(search)));
+  assert.deepEqual(route(""), { section: "scanner", child: null });
+  assert.deepEqual(route("?inventory=scanner&transaction=usage"), { section: "scanner", child: "usage" });
+  assert.deepEqual(route("?inventory=labels&transaction=usage"), { section: "labels", child: null });
+  assert.deepEqual(route("?inventory=__proto__&transaction=unknown"), { section: "scanner", child: null });
+});
 
 test("ORFT1 custom transfer intake only writes the permitted request header fields", () => {
   const { PAGE, pilotRequestAllowed } = loadLabelCode("Windows", true);
