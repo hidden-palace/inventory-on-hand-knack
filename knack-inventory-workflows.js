@@ -489,10 +489,20 @@
         const places = locations.map(mapLocation).filter(row => row.name);
         if (!places.length) throw new Error("No inventory locations are available to this account.");
         const movements = moves.map(transaction);
-        headers = ["Item code", "Item", ...places.map(row => row.name), "Total"];
-        rows = items.map(item).map(product => {
+        headers = ["Item code", "Item", "Catalog quantity (unassigned)", ...places.map(row => row.name), "Location total"];
+        const products = items.map(item);
+        const skuCounts = new Map();
+        for (const product of products) {
+          const sku = product.sku.toLowerCase();
+          skuCounts.set(sku, (skuCounts.get(sku) || 0) + 1);
+        }
+        rows = products.map(product => {
+          const identity = [product.sku, product.name, product.catalogQuantity == null ? "—" : number.format(product.catalogQuantity)];
+          if (!product.sku || skuCounts.get(product.sku.toLowerCase()) > 1) {
+            return [...identity, ...places.map(() => "—"), product.sku ? "Shared item code" : "Missing item code"];
+          }
           const quantities = balancesFor(product, movements, places).locations.map(row => row.onHand);
-          return [product.sku, product.name, ...quantities.map(value => number.format(value)), number.format(quantities.reduce((a, b) => a + b, 0))];
+          return [...identity, ...quantities.map(value => number.format(value)), number.format(quantities.reduce((a, b) => a + b, 0))];
         });
       } else {
         const result = await records(PAGE.labels[key]);
@@ -507,7 +517,7 @@
           rows = result.map(transaction).map(row => [row.date, row.code, row.type, row.reference, row.itemCode || row.sku, row.source, row.destination, number.format(row.quantity), row.notes]);
         }
       }
-      root.querySelector("[data-main]").innerHTML = `${key === "onhand" ? '<p class="iw-note">Location balances start at provisional zero until opening stock is loaded.</p>' : ""}<div style="overflow-x:auto"><table class="iw-table"><thead><tr>${headers.map(value => `<th scope="col">${html(value)}</th>`).join("")}</tr></thead><tbody>${rows.map(row => `<tr>${row.map(value => `<td>${html(value)}</td>`).join("")}</tr>`).join("") || `<tr><td colspan="${headers.length}">No records yet.</td></tr>`}</tbody></table></div>`;
+      root.querySelector("[data-main]").innerHTML = `${key === "onhand" ? '<p class="iw-note">Catalog quantities are not assigned to warehouses. Location balances start at provisional zero until opening stock is loaded. Shared item codes have no per-row balance to avoid double-counting.</p>' : ""}<div style="overflow-x:auto"><table class="iw-table"><thead><tr>${headers.map(value => `<th scope="col">${html(value)}</th>`).join("")}</tr></thead><tbody>${rows.map(row => `<tr>${row.map(value => `<td>${html(value)}</td>`).join("")}</tr>`).join("") || `<tr><td colspan="${headers.length}">No records yet.</td></tr>`}</tbody></table></div>`;
       status(root, "");
     } catch (error) { status(root, error.message || "Unable to load inventory.", true); }
   }
@@ -1245,7 +1255,7 @@
           if (matches.length < 2) return addProduct(matches[0]);
           status(root, "");
           const choices = matches.map((product, index) =>
-            `<option value="${index}">${html([product.name, product.sku, product.supplierItemCode].filter(Boolean).join(" · "))}</option>`
+            `<option value="${index}">${html([product.name, product.sku, product.supplierItemCode ? `Supplier ${product.supplierItemCode}` : "No supplier code", product.price == null ? "No price" : money.format(product.price), `Record ${index + 1}`].filter(Boolean).join(" · "))}</option>`
           ).join("");
           const dialog = modal(root, "Choose the item to print", `<label>Matching products<select data-label-match><option value="">Select a product</option>${choices}</select></label>`, `<button value="cancel">Cancel</button><button type="button" class="iw-primary" data-label-choose disabled>Add to queue</button>`);
           const selection = dialog.querySelector("[data-label-match]");
