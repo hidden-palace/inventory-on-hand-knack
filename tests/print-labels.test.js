@@ -91,6 +91,13 @@ test("ORFT1 receiving sends only positive receipts to the dedicated form", () =>
   assert.equal(allowed(adjustment), false);
   assert.equal(allowed({ ...adjustment, field_1605: " " }, PAGE.adjusting), false);
   assert.equal(allowed({ ...adjustment, field_1601: 0 }, PAGE.adjusting), false);
+  const { field_1604, ...base } = body;
+  const damage = { ...base, field_1594: body.field_1594.replace("RCV-", "DMG-"), field_1603: field_1604, field_1605: "Damaged" };
+  assert.equal(allowed(damage, PAGE.damage), true);
+  assert.equal(allowed({ ...damage, field_1604 }, PAGE.damage), false);
+  const usage = { ...damage, field_1594: body.field_1594.replace("RCV-", "USE-"), field_1605: "OR-123", field_1606: "Substituted for ABC" };
+  assert.equal(allowed(usage, PAGE.usage), true);
+  assert.equal(allowed({ ...usage, field_1605: "" }, PAGE.usage), false);
 });
 
 test("ORFT1 scanner rejects a shared supplier code and accepts a unique variant code", () => {
