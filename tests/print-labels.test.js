@@ -7,7 +7,15 @@ import { fileURLToPath } from "node:url";
 
 const source = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "knack-inventory-workflows.js"), "utf8");
 const styles = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "knack-inventory-workflows.css"), "utf8");
-const instrumented = source.replace(/\}\)\(\);\s*$/, "globalThis.labelTest = { LABEL_SIZE, LABEL_PRINTER, printLabels, labelSheetMarkup, zebraLabelFile, findPilotMatches, findPilotProduct, balancesFor }; })();");
+const instrumented = source.replace(/\}\)\(\);\s*$/, "globalThis.labelTest = { LABEL_SIZE, LABEL_PRINTER, printLabels, labelSheetMarkup, zebraLabelFile, findPilotMatches, findPilotProduct, balancesFor, transferPostingCode }; })();");
+
+test("request fulfillment uses the same ledger key on retries", () => {
+  const { transferPostingCode } = loadLabelCode();
+  const request = "a".repeat(24), item = "b".repeat(24);
+  assert.equal(transferPostingCode(request, item), transferPostingCode(request.toUpperCase(), item));
+  assert.notEqual(transferPostingCode(request, item), transferPostingCode(request, "c".repeat(24)));
+  assert.throws(() => transferPostingCode(request, "unsaved"));
+});
 
 function loadLabelCode(userAgent = "Windows") {
   const nodes = new Map();

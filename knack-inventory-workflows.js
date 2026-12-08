@@ -143,6 +143,13 @@
     const first = Array.isArray(value) ? value[0] : value;
     return first?.id ?? first;
   }
+
+  function transferPostingCode(requestId, productId) {
+    if (!/^[a-f0-9]{24}$/i.test(requestId || "") || !/^[a-f0-9]{24}$/i.test(productId || "")) {
+      throw new Error("Both the request and item need a saved Knack record ID before fulfillment.");
+    }
+    return `TRF-${requestId.toLowerCase()}-${productId.toLowerCase()}`;
+  }
   function numeric(value) {
     const parsed = Number(String(value ?? "").replace(/[^0-9.-]/g, ""));
     return Number.isFinite(parsed) ? parsed : 0;
@@ -824,7 +831,7 @@
             matches(tx, product)
           );
           if (alreadyPosted) continue;
-          const transactionCode = code("TRF");
+          const transactionCode = productionPilot ? transferPostingCode(state.selected.id, product.id) : code("TRF");
           const body = {
             [FIELD.transaction.code]: transactionCode,
             [FIELD.transaction.number]: Number(String(Date.now()).slice(-9)),
@@ -1204,6 +1211,8 @@
     wireRefresh(root, () => mountLabels(host));
     root.querySelector("[data-main]").innerHTML = `<div class="iw-field-stack"><label>Source<select data-source><option value="Price List">From Price List</option><option value="Receiving Transaction">From Receiving Transaction</option></select></label><label>Scan or search product<div class="iw-scan-control"><input data-search placeholder="Scan item code"><button data-add><span aria-hidden="true">▤</span> Scan</button></div></label></div><p class="iw-section-label">Print queue</p><section class="iw-compact-panel"><div data-queue></div><div class="iw-balance-total"><span>Total labels</span><strong data-total-labels>0</strong></div></section><button data-clear hidden>Clear queue</button><div class="iw-label-settings"><div class="iw-fixed-setting"><span>Label size</span><strong>${LABEL_SIZE}</strong></div><div class="iw-fixed-setting"><span>Printer</span><strong>${LABEL_PRINTER}</strong></div></div><p class="iw-section-label">Preview</p><div class="iw-label-preview" data-preview><span>Barcode preview</span></div><button data-print class="iw-success-button iw-full-button">Print Labels</button><button data-download-zpl type="button" class="iw-download-button iw-full-button">Download Zebra file (optional)</button><details class="iw-zebra-file"><summary>Download settings</summary><label>Printer resolution <select data-zpl-dpi><option value="300">300 dpi</option><option value="203">203 dpi</option></select></label><small>The separate .zpl file is for Zebra utilities; downloading it does not print. Use the resolution on the printer configuration label.</small></details><p class="iw-note">${printHelpText()} Print attempts are logged; printing never changes inventory.</p>`;
     status(root, "Loading live label sources...");
+    const loadingControls = ["[data-search]", "[data-add]", "[data-print]", "[data-download-zpl]"].map(selector => root.querySelector(selector));
+    loadingControls.forEach(control => { control.disabled = true; });
     if (productionPilot) {
       root.querySelector("[data-source]").innerHTML = '<option value="Vase Inventory List">Vase Inventory List</option>';
       root.querySelector("[data-preview]").insertAdjacentHTML("beforebegin", '<p class="iw-note" data-catalog-quantity hidden></p>');
@@ -1300,7 +1309,7 @@
         status(root, "");
         try { printLabels(entries); }
         catch (error) { return status(root, `Unable to open printing: ${error.message}`, true); }
-        if (productionPilot) return;
+      if (productionPilot) return;
         try {
           const user = await currentUser();
           for (const entry of entries) {
@@ -1333,6 +1342,7 @@
         } catch (error) { status(root, error.message, true); }
       });
       renderQueue();
+      loadingControls.forEach(control => { control.disabled = false; });
       status(root, "");
     } catch (error) { status(root, error.message || "Unable to load label sources.", true); }
   }
