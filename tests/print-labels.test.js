@@ -86,6 +86,11 @@ test("ORFT1 receiving sends only positive receipts to the dedicated form", () =>
   assert.equal(allowed({ ...body, field_1602: "Inventory Transfer" }), false);
   assert.equal(allowed({ ...body, field_1603: "a".repeat(24) }), false);
   assert.equal(allowed(body, PAGE.labels.ledger), false);
+  const adjustment = { ...body, field_1594: body.field_1594.replace("RCV-", "ADJ-"), field_1601: -1, field_1605: "Count correction" };
+  assert.equal(allowed(adjustment, PAGE.adjusting), true);
+  assert.equal(allowed(adjustment), false);
+  assert.equal(allowed({ ...adjustment, field_1605: " " }, PAGE.adjusting), false);
+  assert.equal(allowed({ ...adjustment, field_1601: 0 }, PAGE.adjusting), false);
 });
 
 test("ORFT1 scanner rejects a shared supplier code and accepts a unique variant code", () => {

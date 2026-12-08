@@ -114,6 +114,7 @@
       hidden: []
     };
     PAGE.receiving = { scene: "scene_4057", view: "view_7022", hidden: [] };
+    PAGE.adjusting = { scene: "scene_4057", view: "view_7023", hidden: [] };
     FIELD.request = {
       code: "field_1618", notes: "field_1643", status: "field_1644", source: "field_1645",
       destination: "field_1646", needed: "field_1647"
@@ -337,15 +338,16 @@
 
   function pilotRequestAllowed(view, options = {}) {
     if (!options.method) return [PAGE.labels.items, PAGE.labels.locations, PAGE.labels.ledger, PAGE.labels.categories, PAGE.transfers.requests].includes(view);
-    if (options.method === "POST" && view === PAGE.receiving && !options.id) {
+    if (options.method === "POST" && [PAGE.receiving, PAGE.adjusting].includes(view) && !options.id) {
+      const adjusting = view === PAGE.adjusting;
       const keys = FIELD.transaction;
       const allowed = new Set([keys.code, keys.itemCode, keys.sku, keys.quantity, keys.destination, keys.reference]);
       const body = options.body;
       return body != null && Object.keys(body).every(key => allowed.has(key)) &&
-        /^RCV-[a-f0-9-]{36}$/i.test(body[keys.code] || "") && /^[a-f0-9]{24}$/i.test(body[keys.destination] || "") &&
+        (adjusting ? /^ADJ-[a-f0-9-]{36}$/i : /^RCV-[a-f0-9-]{36}$/i).test(body[keys.code] || "") && /^[a-f0-9]{24}$/i.test(body[keys.destination] || "") &&
         typeof body[keys.sku] === "string" && !!body[keys.sku].trim() &&
         typeof body[keys.itemCode] === "string" && !!body[keys.itemCode].trim() &&
-        Number.isSafeInteger(body[keys.quantity]) && body[keys.quantity] > 0;
+        Number.isSafeInteger(body[keys.quantity]) && (adjusting ? body[keys.quantity] !== 0 && typeof body[keys.reference] === "string" && !!body[keys.reference].trim() : body[keys.quantity] > 0);
     }
     if (options.method !== "POST" || view !== PAGE.transfers.addRequest || options.id) return false;
     const allowed = new Set([FIELD.request.code, FIELD.request.notes, FIELD.request.source, FIELD.request.destination, FIELD.request.needed]);
@@ -1578,16 +1580,18 @@
       </div>`;
       const sourceControl = root.querySelector("[data-source]") || root.querySelector("[data-location]");
       const receiveButton = root.querySelector("[data-save-transaction]");
+      const pilotAdjustment = productionPilot && screen === "adjust";
+      const pilotPosting = productionPilot && (screen === "receive" || pilotAdjustment);
       let canReceive = false;
       let pendingReceipt = null;
-      if (productionPilot && screen === "receive") {
+      if (pilotPosting) {
         try {
           await records(PAGE.transfers.requests);
           canReceive = true;
           receiveButton.disabled = false;
-          root.querySelector(".iw-note").textContent = "Manager pilot: receipts add stock at the destination you select.";
+          root.querySelector(".iw-note").textContent = pilotAdjustment ? "Manager pilot: adjustments change stock at the location you select." : "Manager pilot: receipts add stock at the destination you select.";
         } catch {
-          root.querySelector(".iw-note").textContent = "Receiving is available to Managers in this pilot.";
+          root.querySelector(".iw-note").textContent = "This transaction is available to Managers in this pilot.";
         }
         if (sourceControl) sourceControl.value = "";
       }
@@ -1597,7 +1601,7 @@
       if (prefillLocation) {
         const match = state.locations.find(row => row.name === prefillLocation || row.id === prefillLocation);
         if (match && sourceControl) sourceControl.value = match.id;
-      } else if (sourceControl && state.locations[0] && !(productionPilot && screen === "receive")) {
+      } else if (sourceControl && state.locations[0] && !pilotPosting) {
         sourceControl.value = state.locations[0].id;
       }
       const onHand = () => {
@@ -1644,30 +1648,38 @@
 
       root.querySelector("[data-save-transaction]").addEventListener("click", async () => {
         if (productionPilot) {
-          if (!canReceive || screen !== "receive" || receiveButton.disabled) return;
+          if (!canReceive || !pilotPosting || receiveButton.disabled) return;
           const product = state.selected;
           const quantity = Number(root.querySelector("[data-quantity]").value);
           const destination = sourceControl?.value;
           if (!product?.sku || state.products.filter(p => p.sku.toLowerCase() === product.sku.toLowerCase()).length !== 1) return status(root, "Scan a product with a unique OR item code.", true);
-          if (!state.locations.some(row => row.id === destination && String(row.status).toLowerCase() === "active" && String(row.type).toLowerCase() !== "staging")) return status(root, "Select an active receiving location.", true);
-          if (!Number.isSafeInteger(quantity) || quantity <= 0) return status(root, "Enter a positive whole quantity.", true);
+          const place = state.locations.find(row => row.id === destination && String(row.status).toLowerCase() === "active" && String(row.type).toLowerCase() !== "staging");
+          if (!place) return status(root, pilotAdjustment ? "Select an active adjustment location." : "Select an active receiving location.", true);
+          if (!Number.isSafeInteger(quantity) || (pilotAdjustment ? quantity === 0 : quantity <= 0)) return status(root, pilotAdjustment ? "Enter a non-zero whole adjustment." : "Enter a positive whole quantity.", true);
           const k = FIELD.transaction;
-          const fields = { [k.itemCode]: product.barcode || product.sku, [k.sku]: product.sku, [k.quantity]: quantity, [k.destination]: destination, [k.reference]: root.querySelector("[data-extra]").value.trim() };
+          const reference = root.querySelector("[data-extra]").value.trim();
+          if (pilotAdjustment && !reference) return status(root, "Enter an adjustment reason.", true);
+          const fields = { [k.itemCode]: product.barcode || product.sku, [k.sku]: product.sku, [k.quantity]: quantity, [k.destination]: destination, [k.reference]: reference };
           const fingerprint = JSON.stringify(fields);
-          if (pendingReceipt && pendingReceipt.fingerprint !== fingerprint) return status(root, "The prior receipt may have saved. Check the ledger before changing its details.", true);
-          pendingReceipt ||= { fingerprint, code: `RCV-${crypto.randomUUID()}` };
+          if (pendingReceipt && pendingReceipt.fingerprint !== fingerprint) return status(root, "The prior transaction may have saved. Check the ledger before changing its details.", true);
           receiveButton.disabled = true;
-          status(root, "Saving receipt…");
+          status(root, pilotAdjustment ? "Saving adjustment…" : "Saving receipt…");
           try {
-            await create(PAGE.receiving, { ...fields, [k.code]: pendingReceipt.code });
+            if (pilotAdjustment && quantity < 0 && !pendingReceipt) {
+              const ledger = (await records(PAGE.labels.ledger)).map(transaction);
+              const available = balancesFor(product, ledger, [place]).locations[0].onHand;
+              if (available + quantity < 0) throw new Error(`Only ${number.format(available)} is on hand at ${place.name}.`);
+            }
+            pendingReceipt ||= { fingerprint, code: `${pilotAdjustment ? "ADJ" : "RCV"}-${crypto.randomUUID()}` };
+            await create(pilotAdjustment ? PAGE.adjusting : PAGE.receiving, { ...fields, [k.code]: pendingReceipt.code });
             pendingReceipt = null;
             root.querySelector("[data-quantity]").value = "0";
             state.selected = null;
             root.querySelector("[data-product-search]").value = "";
             for (const key of ["name", "code", "on-hand"]) root.querySelector(`[data-product-${key}]`).textContent = "—";
-            status(root, "Receipt saved. Refresh to see updated on-hand stock.");
+            status(root, `${pilotAdjustment ? "Adjustment" : "Receipt"} saved. Refresh to see updated on-hand stock.`);
           } catch (error) {
-            status(root, `${error.message} Check the ledger before starting a different receipt.`, true);
+            status(root, pendingReceipt ? `${error.message} Check the ledger before starting a different transaction.` : error.message, true);
           } finally { receiveButton.disabled = false; }
           return;
         }
