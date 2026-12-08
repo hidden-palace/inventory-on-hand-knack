@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 
 const source = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "knack-inventory-workflows.js"), "utf8");
 const styles = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "knack-inventory-workflows.css"), "utf8");
-const instrumented = source.replace(/\}\)\(\);\s*$/, "globalThis.labelTest = { LABEL_SIZE, LABEL_PRINTER, printLabels, labelSheetMarkup, zebraLabelFile, findPilotMatches, findPilotProduct, balancesFor, transferPostingCode, pilotRequestAllowed, resolvePilotRoute, PAGE }; })();");
+const instrumented = source.replace(/\}\)\(\);\s*$/, "globalThis.labelTest = { LABEL_SIZE, LABEL_PRINTER, printLabels, labelSheetMarkup, zebraLabelFile, findPilotMatches, findPilotProduct, balancesFor, transferPostingCode, pilotRequestAllowed, resolvePilotRoute, withInventoryDeadline, PAGE }; })();");
 
 test("request fulfillment uses the same ledger key on retries", () => {
   const { transferPostingCode } = loadLabelCode();
@@ -54,6 +54,18 @@ test("ORFT1 route keeps transaction screens under Scanner Menu and rejects unkno
   assert.deepEqual(route("?inventory=scanner&transaction=usage"), { section: "scanner", child: "usage" });
   assert.deepEqual(route("?inventory=labels&transaction=usage"), { section: "labels", child: null });
   assert.deepEqual(route("?inventory=__proto__&transaction=unknown"), { section: "scanner", child: null });
+});
+
+test("a stuck Knack read reports a retryable error and aborts", async () => {
+  const { withInventoryDeadline, context } = loadLabelCode();
+  Object.assign(context, { AbortController, setTimeout, clearTimeout });
+  let requestSignal;
+  await assert.rejects(withInventoryDeadline(signal => {
+    requestSignal = signal;
+    return new Promise(() => {});
+  }, 10), /Tap Refresh/);
+  assert.equal(requestSignal.aborted, true);
+  assert.equal(await withInventoryDeadline(async () => "loaded"), "loaded");
 });
 
 test("ORFT1 custom transfer intake only writes the permitted request header fields", () => {

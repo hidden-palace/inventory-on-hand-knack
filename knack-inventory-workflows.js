@@ -284,17 +284,34 @@
       canFulfillTransfers: isManager || isInventorist || isDev
     };
   }
+  async function withInventoryDeadline(task, milliseconds = 12000) {
+    const controller = new AbortController();
+    let timer;
+    try {
+      return await Promise.race([
+        task(controller.signal),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => {
+            reject(new Error("Knack took too long to respond. Tap Refresh to try again."));
+            controller.abort();
+          }, milliseconds);
+        })
+      ]);
+    } finally { clearTimeout(timer); }
+  }
   async function request(view, options = {}) {
     if (!view?.scene || !view?.view) throw new Error("This Knack view has not been configured.");
     if (productionPilot && !pilotRequestAllowed(view, options)) throw new Error("This inventory action is not connected in ORFT1.");
     const userToken = await token();
     if (productionPilot && !userToken) throw new Error("Sign in to access the ORFT1 inventory catalog.");
+    return withInventoryDeadline(async signal => {
     const id = options.id ? `/${options.id}` : "";
     const query = new URLSearchParams({ page: "1", rows_per_page: "1000" });
     if (options.filters?.length) query.set("filters", JSON.stringify({ match: "and", rules: options.filters }));
     const response = await fetch(
       `https://api.knack.com/v1/pages/${view.scene}/views/${view.view}/records${id}${options.method ? "" : `?${query}`}`,
       {
+        signal,
         method: options.method || "GET",
         headers: {
           "X-Knack-Application-Id": APP_ID,
@@ -307,10 +324,14 @@
     );
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) {
+      if (productionPilot && [401, 403].includes(response.status)) {
+        throw new Error("Your session cannot access this inventory screen. Sign in with an authorized account, then tap Refresh.");
+      }
       const message = payload?.errors?.[0]?.message || payload?.message || `Knack request failed (${response.status}).`;
       throw new Error(message);
     }
     return options.method ? payload : (payload.records || []);
+    });
   }
 
   function pilotRequestAllowed(view, options = {}) {
@@ -722,8 +743,8 @@
       status(root, "Loading live transfer requests...");
       try {
         const [requestsRows, lineRows, productRows, txRows, locationRows, userRecord] = await Promise.all([
-          records(PAGE.transfers.requests), productionPilot ? [] : records(PAGE.transfers.lines), records(PAGE.lookup.items),
-          records(PAGE.lookup.transactions), records(PAGE.lookup.locations), currentUserRecord()
+          records(PAGE.transfers.requests), productionPilot ? [] : records(PAGE.transfers.lines), productionPilot ? [] : records(PAGE.lookup.items),
+          productionPilot ? [] : records(PAGE.lookup.transactions), records(PAGE.lookup.locations), productionPilot ? null : currentUserRecord()
         ]);
         state.requests = requestsRows;
         state.lines = lineRows;
@@ -734,7 +755,7 @@
         state.access = accessFor(userRecord);
         state.selected = state.requests.find(row => row.id === preferredId) || state.requests[0] || null;
         const userName = await currentUser();
-        const roleLabel = state.access.canApproveTransfers ? "Approver" : state.access.canFulfillTransfers ? "Warehouse" : "Requester";
+        const roleLabel = productionPilot ? "Manager staging" : state.access.canApproveTransfers ? "Approver" : state.access.canFulfillTransfers ? "Warehouse" : "Requester";
         root.querySelector("[data-subtitle]").textContent = `${userName} · ${state.locations[0]?.name || "Inventory"} · ${roleLabel}`;
         renderList();
         renderDetail();
@@ -1441,14 +1462,16 @@
     wireRefresh(root, () => mountScanner(host, pilotScreen));
     status(root, "Loading scanner...");
     try {
-      const userRecord = await currentUserRecord();
+      const userRecord = productionPilot ? null : await currentUserRecord();
       const roles = roleNames(userRecord);
       const isManager = roles.some(role => /general manager|manager/i.test(role));
       const isDev = roles.some(role => /\bdev\b/i.test(role));
       const isInventorist = roles.some(role => /inventorist/i.test(role));
       const isSales = roles.some(role => /sales|florist/i.test(role));
       const [itemRows, txRows, locationRows] = await Promise.all([
-        records(PAGE.lookup.items), records(PAGE.lookup.transactions), records(PAGE.lookup.locations)
+        productionPilot && !config ? [] : records(PAGE.lookup.items),
+        productionPilot && !config ? [] : records(PAGE.lookup.transactions),
+        records(PAGE.lookup.locations)
       ]);
       const state = {
         products: itemRows.map(item),
@@ -1456,7 +1479,7 @@
         locations: locationRows.map(mapLocation),
         selected: null
       };
-      const userName = userRecord?.name || userRecord?.email || userRecord?.values?.name || userRecord?.values?.email || "Current user";
+      const userName = productionPilot ? await currentUser() : userRecord?.name || userRecord?.email || userRecord?.values?.name || userRecord?.values?.email || "Current user";
       const defaultLocation = state.locations[0]?.name || "Inventory";
 
       if (!config) {
