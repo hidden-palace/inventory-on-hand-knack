@@ -77,6 +77,17 @@ test("ORFT1 custom transfer intake only writes the permitted request header fiel
   assert.equal(pilotRequestAllowed(PAGE.labels.ledger, { method: "POST", body: {} }), false);
 });
 
+test("ORFT1 count draft cannot write status, submission, or stock fields", () => {
+  const { PAGE, pilotRequestAllowed } = loadLabelCode("Windows", true);
+  const body = { field_1623: "COUNT-4d3e2b1a-7766-4554-a333-111122223333", field_1661: "a".repeat(24), field_1662: "All Items", field_1675: true };
+  const allowed = (fields, view = PAGE.counts.addCount, method = "POST") => pilotRequestAllowed(view, { method, body: fields });
+  assert.equal(pilotRequestAllowed(PAGE.counts.counts), true);
+  assert.equal(allowed(body), true);
+  assert.equal(allowed({ ...body, field_1663: "Approved" }), false);
+  assert.equal(allowed({ ...body, field_1601: 1 }), false);
+  assert.equal(allowed(body, PAGE.counts.counts, "PUT"), false);
+});
+
 test("ORFT1 receiving sends only positive receipts to the dedicated form", () => {
   const { PAGE, pilotRequestAllowed } = loadLabelCode("Windows", true);
   const body = { field_1594: "RCV-4d3e2b1a-7766-4554-a333-111122223333", field_1599: "ABC", field_1600: "ABC", field_1601: 2, field_1604: "a".repeat(24) };

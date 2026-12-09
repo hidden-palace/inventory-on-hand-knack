@@ -117,6 +117,11 @@
     PAGE.adjusting = { scene: "scene_4057", view: "view_7023", hidden: [] };
     PAGE.damage = { scene: "scene_4057", view: "view_7024", hidden: [] };
     PAGE.usage = { scene: "scene_4057", view: "view_7025", hidden: [] };
+    PAGE.counts = {
+      counts: { scene: "scene_4057", view: "view_7027" },
+      addCount: { scene: "scene_4057", view: "view_7026" }, hidden: []
+    };
+    FIELD.count = { code: "field_1623", location: "field_1661", scope: "field_1662", status: "field_1663", details: "field_1672", blind: "field_1675" };
     FIELD.request = {
       code: "field_1618", notes: "field_1643", status: "field_1644", source: "field_1645",
       destination: "field_1646", needed: "field_1647"
@@ -339,7 +344,14 @@
   }
 
   function pilotRequestAllowed(view, options = {}) {
-    if (!options.method) return [PAGE.labels.items, PAGE.labels.locations, PAGE.labels.ledger, PAGE.labels.categories, PAGE.transfers.requests].includes(view);
+    if (!options.method) return [PAGE.labels.items, PAGE.labels.locations, PAGE.labels.ledger, PAGE.labels.categories, PAGE.transfers.requests, PAGE.counts.counts].includes(view);
+    if (options.method === "POST" && view === PAGE.counts.addCount && !options.id) {
+      const k = FIELD.count, body = options.body;
+      const allowed = new Set([k.code, k.location, k.scope, k.details, k.blind]);
+      return body != null && Object.keys(body).every(key => allowed.has(key)) &&
+        /^COUNT-[a-f0-9-]{36}$/i.test(body[k.code] || "") && /^[a-f0-9]{24}$/i.test(body[k.location] || "") &&
+        ["All Items", "Category", "Selected Items"].includes(body[k.scope]) && typeof body[k.blind] === "boolean";
+    }
     if (options.method === "POST" && [PAGE.receiving, PAGE.adjusting, PAGE.damage, PAGE.usage].includes(view) && !options.id) {
       const adjusting = view === PAGE.adjusting;
       const deducting = view === PAGE.damage || view === PAGE.usage;
@@ -519,6 +531,7 @@
   const pilotNav = {
     scanner: ["Scanner Menu", mountScanner],
     transfers: ["Transfer Requests", mountTransfers],
+    counts: ["Inventory Count", mountCounts],
     labels: ["Print Labels", mountLabels],
     lookup: ["Inventory Lookup", mountPilotLookup],
     onhand: ["Inventory On Hand", host => mountPilotGrid(host, "onhand")],
@@ -529,7 +542,7 @@
 
   const pilotTransactionScreens = ["receive", "transfer", "usage", "damage", "adjust"];
   // Match the ORFT2 scanner workflow, not the Builder/reference navigation.
-  const pilotScannerSections = ["scanner", "lookup", "transfers", "labels"];
+  const pilotScannerSections = ["scanner", "lookup", "transfers", "counts", "labels"];
 
   function resolvePilotRoute(search) {
     const params = new URLSearchParams(search);
@@ -1020,15 +1033,18 @@
   async function mountCounts(host) {
     host.innerHTML = base("Inventory Count", "COUNT UI", "", "counts");
     const root = host.querySelector(".iw-shell");
+    if (productionPilot) wirePilotNav(root, host, "counts");
     wireRefresh(root, () => mountCounts(host));
     root.querySelector("[data-main]").innerHTML = `<section data-session><div class="iw-empty">Start a new count to begin scanning.</div></section><button data-new class="iw-primary iw-full-button">Start New Count</button>`;
     const state = { counts: [], lines: [], products: [], transactions: [], locations: [], selected: null };
+    let countReady = !productionPilot;
+    if (productionPilot) root.querySelector("[data-new]").disabled = true;
     const reload = async preferredId => {
       status(root, "Loading live count sheets...");
       try {
         const [countRows, lineRows, productRows, txRows, locationRows] = await Promise.all([
-          records(PAGE.counts.counts), records(PAGE.counts.lines), records(PAGE.lookup.items),
-          records(PAGE.lookup.transactions), records(PAGE.lookup.locations)
+          records(PAGE.counts.counts), productionPilot ? [] : records(PAGE.counts.lines), productionPilot ? [] : records(PAGE.lookup.items),
+          productionPilot ? [] : records(PAGE.lookup.transactions), records(PAGE.lookup.locations)
         ]);
         state.counts = countRows;
         state.lines = lineRows;
@@ -1042,6 +1058,8 @@
         root.querySelector("[data-subtitle]").textContent = `${raw(state.selected, FIELD.count.code) || "New count"} · ${selectedLocation || "Inventory"} · ${raw(state.selected, FIELD.count.status) || "Ready"}`;
         renderCounts();
         renderSession();
+        countReady = true;
+        root.querySelector("[data-new]").disabled = false;
         status(root, "");
       } catch (error) { status(root, error.message, true); }
     };
@@ -1054,6 +1072,12 @@
       if (target) target.innerHTML = state.counts.slice().reverse().map(row => `<tr><td>${html(raw(row, FIELD.count.code))}</td><td>${html(raw(row, FIELD.count.location))}</td><td>${html(raw(row, FIELD.count.scope))}</td><td><span class="iw-pill">${html(raw(row, FIELD.count.status) || "Draft")}</span></td><td>${html(dateText(raw(row, FIELD.count.startedDate)))}</td><td><button data-open-count="${row.id}">Open</button></td></tr>`).join("");
     };
     const renderSession = () => {
+      if (productionPilot) {
+        const panel = root.querySelector("[data-session]");
+        const selected = state.selected;
+        panel.innerHTML = `<p class="iw-note">Manager pilot: start or review a count draft. Item entry and submission are not available here yet.</p>${selected ? `<article class="iw-compact-product"><strong>${html(raw(selected, FIELD.count.code))}</strong><span>${html(raw(selected, FIELD.count.location))} · ${html(raw(selected, FIELD.count.status))}</span></article>` : ""}<div class="iw-request-list">${state.counts.map(row => `<button type="button" class="iw-request-item" data-open-count="${html(row.id)}"><strong>${html(raw(row, FIELD.count.code))}</strong><span>${html(raw(row, FIELD.count.location))} · ${html(raw(row, FIELD.count.status))}</span></button>`).join("") || '<p class="iw-empty">No counts yet.</p>'}</div>`;
+        return;
+      }
       const panel = root.querySelector("[data-session]");
       const countRecord = state.selected;
       const countStatus = String(raw(countRecord, FIELD.count.status) || "");
@@ -1125,25 +1149,30 @@
     });
     root.querySelector("[data-refresh]")?.addEventListener("click", () => reload(state.selected?.id));
     root.querySelector("[data-new]").addEventListener("click", () => {
-      const dialog = modal(root, "Start inventory count", `<div class="iw-form-grid"><label>Location<select data-location><option value="">Select</option>${selectOptions(state.locations)}</select></label><label>Scope<select data-scope><option>All Items</option><option>Category</option><option>Selected Items</option></select></label><label class="iw-span-2">Scope details<input data-details placeholder="Optional category or item notes"></label><label class="iw-check"><input data-blind type="checkbox" checked> Blind count</label></div>`, `<button value="cancel">Cancel</button><button type="button" data-save class="iw-primary">Start count</button>`);
+      if (!countReady) return;
+      const places = productionPilot ? state.locations.filter(row => String(row.status).toLowerCase() === "active" && String(row.type).toLowerCase() !== "staging") : state.locations;
+      const dialog = modal(root, "Start inventory count", `<div class="iw-form-grid"><label>Location<select data-location><option value="">Select</option>${selectOptions(places)}</select></label><label>Scope<select data-scope><option>All Items</option><option>Category</option><option>Selected Items</option></select></label><label class="iw-span-2">Scope details<input data-details placeholder="Optional category or item notes"></label><label class="iw-check"><input data-blind type="checkbox" checked> Blind count</label></div><p data-count-error role="alert"></p>`, `<button value="cancel">Cancel</button><button type="button" data-save class="iw-primary">Start count</button>`);
+      const draftCode = productionPilot ? `COUNT-${crypto.randomUUID()}` : code("COUNT");
+      const save = dialog.querySelector("[data-save]"), errorBox = dialog.querySelector("[data-count-error]");
       dialog.querySelector("[data-save]").addEventListener("click", async () => {
         const locationId = dialog.querySelector("[data-location]").value;
-        if (!locationId) return;
+        if (!places.some(place => place.id === locationId)) { errorBox.textContent = "Choose a location."; return; }
+        save.disabled = true;
+        errorBox.textContent = "";
         try {
-          const user = await currentUser();
-          const created = await create(PAGE.counts.addCount, {
-            [FIELD.count.code]: code("COUNT"),
+          const body = {
+            [FIELD.count.code]: draftCode,
             [FIELD.count.location]: locationId,
             [FIELD.count.scope]: dialog.querySelector("[data-scope]").value,
             [FIELD.count.details]: dialog.querySelector("[data-details]").value,
-            [FIELD.count.status]: "Draft",
-            [FIELD.count.blind]: dialog.querySelector("[data-blind]").checked,
-            [FIELD.count.startedBy]: user,
-            [FIELD.count.startedDate]: knackDate()
-          });
+            [FIELD.count.blind]: dialog.querySelector("[data-blind]").checked
+          };
+          if (!productionPilot) Object.assign(body, { [FIELD.count.status]: "Draft", [FIELD.count.startedBy]: await currentUser(), [FIELD.count.startedDate]: knackDate() });
+          const created = await create(PAGE.counts.addCount, body);
           dialog.close();
           await reload(created.record?.id || created.id);
-        } catch (error) { status(root, error.message, true); }
+        } catch (error) { errorBox.textContent = error.message; }
+        finally { save.disabled = false; }
       });
     });
     await reload();
@@ -1511,7 +1540,7 @@
           <button data-new-transaction class="iw-menu-card iw-menu-card-primary"><span class="iw-menu-icon">＋</span><span><strong>New Transaction</strong><small>Receive · Transfer · Usage · Damage · Adjust</small></span></button>
           <button data-route="/jong/ft-dev/inventory-lookup" class="iw-menu-card"><span class="iw-menu-icon">⌕</span><span><strong>Inventory Lookup</strong><small>Scan / search on-hand by location</small></span></button>
           <button data-route="/jong/ft-dev/transfer-requests" class="iw-menu-card"><span class="iw-menu-icon">⇄</span><span><strong>Transfer Requests</strong><small>${productionPilot ? "Manager staging" : "Create · approve · fulfill"}</small></span></button>
-          ${productionPilot ? "" : '<button data-route="/jong/ft-dev/inventory-count" class="iw-menu-card"><span class="iw-menu-icon">▤</span><span><strong>Inventory Count</strong><small>Start or continue a cycle count</small></span></button>'}
+          <button data-route="/jong/ft-dev/inventory-count" class="iw-menu-card"><span class="iw-menu-icon">▤</span><span><strong>Inventory Count</strong><small>${productionPilot ? "Manager draft pilot" : "Start or continue a cycle count"}</small></span></button>
           <button data-route="/jong/ft-dev/print-labels" class="iw-menu-card"><span class="iw-menu-icon">◇</span><span><strong>Print Labels</strong><small>Print / reprint barcode labels</small></span></button>
           ${productionPilot ? "" : '<button data-route="/jong/ft-dev/manager-analytics" class="iw-menu-card" data-reports><span class="iw-menu-icon">▥</span><span><strong>Reports &amp; Dashboard</strong><small>Role-based dashboard &amp; reports</small></span></button>'}
         </div>`;
@@ -1531,6 +1560,7 @@
           if (route.endsWith("/inventory-lookup")) openPilotRoute(host, "lookup");
           if (route.endsWith("/print-labels")) openPilotRoute(host, "labels");
           if (route.endsWith("/transfer-requests")) openPilotRoute(host, "transfers");
+          if (route.endsWith("/inventory-count")) openPilotRoute(host, "counts");
         });
         root.querySelector("[data-new-transaction]").addEventListener("click", () => {
           const options = [
