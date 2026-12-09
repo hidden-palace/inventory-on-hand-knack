@@ -3,6 +3,7 @@
 
   const pilotPath = "/jong/orchid-republic-flower-ticket/inventory-scanner-pilot";
   const pilotCountWorkspace = "/jong/orchid-republic-flower-ticket/inventory-transfer-approvals#view_7027";
+  const pilotTransferWorkspace = "/jong/orchid-republic-flower-ticket/inventory-transfer-approvals#view_7018";
   const productionPilot = globalThis.location?.pathname?.replace(/\/$/, "") === pilotPath;
   const APP_ID = productionPilot ? "5730b2d42990999c25956b2a" : "6295c09d313de3001ea4047e";
   const PAGE = {
@@ -777,7 +778,7 @@
     const root = host.querySelector(".iw-shell");
     if (productionPilot) wirePilotNav(root, host, "transfers");
     wireRefresh(root, () => reload(state.selected?.id));
-    root.querySelector("[data-main]").innerHTML = `<p class="iw-section-label">Open requests</p><div data-request-list class="iw-request-list"></div><section data-detail><div class="iw-empty">Select a transfer request.</div></section>${productionPilot ? '<p class="iw-note">Manager staging: request headers only. Item entry, approval and fulfillment are not enabled here.</p>' : ""}<button data-new class="iw-primary iw-full-button" ${productionPilot ? "disabled" : ""}>+ New Request</button>`;
+    root.querySelector("[data-main]").innerHTML = `<p class="iw-section-label">Open requests</p><div data-request-list class="iw-request-list"></div><section data-detail><div class="iw-empty">Select a transfer request.</div></section>${productionPilot ? `<p class="iw-note">Managers can add items, review, and approve or decline requests in the transfer workspace. Stock is not moved by approval.</p><p><a href="${pilotTransferWorkspace}">Open transfer workspace</a></p>` : ""}<button data-new class="iw-primary iw-full-button" ${productionPilot ? "disabled" : ""}>+ New Request</button>`;
     const state = {
       requests: [], lines: [], products: [], transactions: [], locations: [], selected: null,
       user: null, access: { roles: [], canApproveTransfers: false, canFulfillTransfers: false }
@@ -798,7 +799,7 @@
         state.access = accessFor(userRecord);
         state.selected = state.requests.find(row => row.id === preferredId) || state.requests[0] || null;
         const userName = await currentUser();
-        const roleLabel = productionPilot ? "Manager staging" : state.access.canApproveTransfers ? "Approver" : state.access.canFulfillTransfers ? "Warehouse" : "Requester";
+        const roleLabel = productionPilot ? "Manager workspace" : state.access.canApproveTransfers ? "Approver" : state.access.canFulfillTransfers ? "Warehouse" : "Requester";
         root.querySelector("[data-subtitle]").textContent = `${userName} · ${state.locations[0]?.name || "Inventory"} · ${roleLabel}`;
         renderList();
         renderDetail();
@@ -817,13 +818,18 @@
         const selected = state.selected?.id === row.id ? " is-selected" : "";
         const lines = requestLines(row);
         const needed = raw(row, FIELD.request.needed);
-        return `<button class="iw-request-item${selected}" data-request-id="${row.id}"><strong>${html(raw(row, FIELD.request.code))} · ${html(raw(row, FIELD.request.source))} → ${html(raw(row, FIELD.request.destination))}</strong><span>${lines.length} ${lines.length === 1 ? "line" : "lines"}${needed ? ` · needed ${html(dateText(needed))}` : ""}</span><em class="iw-pill">${html(raw(row, FIELD.request.status) || "Draft")}</em></button>`;
+        const metadata = productionPilot ? (needed ? `Needed ${html(dateText(needed))}` : "Open in the transfer workspace") : `${lines.length} ${lines.length === 1 ? "line" : "lines"}${needed ? ` · needed ${html(dateText(needed))}` : ""}`;
+        return `<button class="iw-request-item${selected}" data-request-id="${html(row.id)}"><strong>${html(raw(row, FIELD.request.code))} · ${html(raw(row, FIELD.request.source))} → ${html(raw(row, FIELD.request.destination))}</strong><span>${metadata}</span><em class="iw-pill">${html(raw(row, FIELD.request.status) || "Draft")}</em></button>`;
       }).join("") || `<p class="iw-empty">No transfer requests yet.</p>`;
     };
     const renderDetail = () => {
       const panel = root.querySelector("[data-detail]");
       const row = state.selected;
       if (!row) { panel.innerHTML = `<div class="iw-empty">Create the first transfer request.</div>`; return; }
+      if (productionPilot) {
+        panel.innerHTML = `<p class="iw-workflow-message">Select Edit for ${html(raw(row, FIELD.request.code))} in the transfer workspace to see its items and make a decision.</p>`;
+        return;
+      }
       const lines = requestLines(row);
       const requestStatus = String(raw(row, FIELD.request.status) || "Submitted");
       const isSubmitted = requestStatus.toLowerCase() === "submitted";
