@@ -557,6 +557,7 @@
     const screen = params.get("inventory");
     const section = Object.hasOwn(pilotNav, screen) ? screen : "scanner";
     const requestedChild = params.get("transaction");
+    if (section === "scanner" && requestedChild === "transfer") return { section: "transfers", child: null };
     const child = section === "scanner" && pilotTransactionScreens.includes(requestedChild) ? requestedChild : null;
     return { section, child };
   }
@@ -1565,7 +1566,7 @@
         root.querySelector("[data-main]").innerHTML = `<div class="iw-main-menu">
           <button data-new-transaction class="iw-menu-card iw-menu-card-primary"><span class="iw-menu-icon">＋</span><span><strong>New Transaction</strong><small>Receive · Transfer · Usage · Damage · Adjust</small></span></button>
           <button data-route="/jong/ft-dev/inventory-lookup" class="iw-menu-card"><span class="iw-menu-icon">⌕</span><span><strong>Inventory Lookup</strong><small>Scan / search on-hand by location</small></span></button>
-          <button data-route="/jong/ft-dev/transfer-requests" class="iw-menu-card"><span class="iw-menu-icon">⇄</span><span><strong>Transfer Requests</strong><small>${productionPilot ? "Manager staging" : "Create · approve · fulfill"}</small></span></button>
+          <button data-route="/jong/ft-dev/transfer-requests" class="iw-menu-card"><span class="iw-menu-icon">⇄</span><span><strong>Transfer Requests</strong><small>${productionPilot ? "Request · review · approve" : "Create · approve · fulfill"}</small></span></button>
           <button data-route="/jong/ft-dev/inventory-count" class="iw-menu-card"><span class="iw-menu-icon">▤</span><span><strong>Inventory Count</strong><small>${productionPilot ? "Manager draft pilot" : "Start or continue a cycle count"}</small></span></button>
           <button data-route="/jong/ft-dev/print-labels" class="iw-menu-card"><span class="iw-menu-icon">◇</span><span><strong>Print Labels</strong><small>Print / reprint barcode labels</small></span></button>
           ${productionPilot ? "" : '<button data-route="/jong/ft-dev/manager-analytics" class="iw-menu-card" data-reports><span class="iw-menu-icon">▥</span><span><strong>Reports &amp; Dashboard</strong><small>Role-based dashboard &amp; reports</small></span></button>'}
@@ -1591,7 +1592,7 @@
         root.querySelector("[data-new-transaction]").addEventListener("click", () => {
           const options = [
             ["receive", "Receive Stock", "Add inventory received at a location"],
-            ["transfer", "Transfer Out", "Move inventory between locations"],
+            ["transfer", "Transfer Out", productionPilot ? "Request or review a move between locations" : "Move inventory between locations"],
             ["usage", "Record Usage", "Deduct inventory used on an order"],
             ["damage", "Report Damage", "Write off damaged inventory"],
             ["adjust", "Adjust Inventory", "Correct the recorded quantity"]
@@ -1603,7 +1604,9 @@
             button.addEventListener("click", () => {
               if (productionPilot) {
                 dialog.close();
-                openPilotRoute(host, "scanner", button.dataset.openTransaction);
+                const transaction = button.dataset.openTransaction;
+                if (transaction === "transfer") openPilotRoute(host, "transfers");
+                else openPilotRoute(host, "scanner", transaction);
               } else {
                 location.href = `/jong/ft-dev/scanner-menu?screen=${encodeURIComponent(button.dataset.openTransaction)}`;
               }

@@ -52,6 +52,7 @@ test("ORFT1 route keeps transaction screens under Scanner Menu and rejects unkno
   const route = search => JSON.parse(JSON.stringify(resolvePilotRoute(search)));
   assert.deepEqual(route(""), { section: "scanner", child: null });
   assert.deepEqual(route("?inventory=scanner&transaction=usage"), { section: "scanner", child: "usage" });
+  assert.deepEqual(route("?inventory=scanner&transaction=transfer"), { section: "transfers", child: null });
   assert.deepEqual(route("?inventory=labels&transaction=usage"), { section: "labels", child: null });
   assert.deepEqual(route("?inventory=__proto__&transaction=unknown"), { section: "scanner", child: null });
 });
