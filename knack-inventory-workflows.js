@@ -653,8 +653,9 @@
           <div data-location-balances></div>
           <div class="iw-balance-value"><span>Ledger movements</span><strong data-movement-count></strong></div>
         </section>
-        <p class="iw-note">Location balances start at provisional zero until opening stock is loaded. Recorded catalog quantity is separate.</p>
+        <p class="iw-note" data-balance-note></p>
       </section>`;
+    const balanceNote = root.querySelector("[data-balance-note]");
     const form = root.querySelector("[data-lookup-form]");
     const input = form.querySelector("[data-search]");
     const result = root.querySelector("[data-result]");
@@ -667,28 +668,37 @@
       const products = itemRows.map(item);
       const locations = locationRows.map(mapLocation).filter(row => row.name);
       if (!locations.length) throw new Error("No inventory locations are available to this account.");
+      const movements = ledgerRows.map(transaction);
+      const show = product => {
+        root.querySelector("[data-name]").textContent = product.name;
+        root.querySelector("[data-identity]").textContent = [product.sku, product.supplierItemCode && `Supplier item code: ${product.supplierItemCode}`].filter(Boolean).join(" · ");
+        root.querySelector("[data-total]").textContent = product.catalogQuantity == null ? "Unavailable" : number.format(product.catalogQuantity);
+        const shared = !product.sku || products.filter(row => row.sku.toLowerCase() === product.sku.toLowerCase()).length > 1;
+        const balances = shared ? null : balancesFor(product, movements, locations);
+        root.querySelector("[data-module-total]").textContent = balances ? number.format(balances.locations.reduce((sum, row) => sum + row.onHand, 0)) : "Unavailable";
+        root.querySelector("[data-location-balances]").innerHTML = balances ? balances.locations.map(row => `<div class="iw-balance-value"><span>${html(row.name)}</span><strong>${number.format(row.onHand)}</strong></div>`).join("") : "";
+        root.querySelector("[data-movement-count]").textContent = balances ? number.format(balances.rows.length) : "—";
+        balanceNote.textContent = shared ? "This record does not have a unique internal item code, so location balances and ledger movements cannot be attributed to it." : "Location balances start at provisional zero until opening stock is loaded. Recorded catalog quantity is separate.";
+        result.hidden = false;
+        status(root, "");
+      };
       form.addEventListener("submit", event => {
         event.preventDefault();
         result.hidden = true;
-        try {
-          const product = findPilotProduct(products, input.value);
-          if (!product) return status(root, "No vase matched that search.", true);
-          root.querySelector("[data-name]").textContent = product.name;
-          root.querySelector("[data-identity]").textContent = product.sku || product.supplierSku;
-          root.querySelector("[data-total]").textContent = product.catalogQuantity == null
-            ? "Unavailable"
-            : number.format(product.catalogQuantity);
-          const balances = balancesFor(product, ledgerRows.map(transaction), locations);
-          root.querySelector("[data-module-total]").textContent = number.format(balances.locations.reduce((sum, row) => sum + row.onHand, 0));
-          root.querySelector("[data-location-balances]").innerHTML = balances.locations.map(row =>
-            `<div class="iw-balance-value"><span>${html(row.name)}</span><strong>${number.format(row.onHand)}</strong></div>`
-          ).join("");
-          root.querySelector("[data-movement-count]").textContent = number.format(balances.rows.length);
-          result.hidden = false;
-          status(root, "");
-        } catch (error) {
-          status(root, error.message, true);
-        }
+        const matches = findPilotMatches(products, input.value);
+        if (!matches.length) return status(root, "No vase matched that search.", true);
+        if (matches.length === 1) return show(matches[0]);
+        status(root, "");
+        const choices = matches.map((product, index) => `<option value="${index}">${html([product.name, product.sku, product.supplierItemCode && `Supplier ${product.supplierItemCode}`, product.catalogQuantity == null ? "Qty unavailable" : `Qty ${number.format(product.catalogQuantity)}`, `Record ${index + 1}`].filter(Boolean).join(" · "))}</option>`).join("");
+        const dialog = modal(root, "Choose the item to view", `<label>Matching products<select data-lookup-match><option value="">Select a product</option>${choices}</select></label>`, `<button value="cancel">Cancel</button><button type="button" class="iw-primary" data-view-match disabled>View item</button>`);
+        const selection = dialog.querySelector("[data-lookup-match]");
+        const confirm = dialog.querySelector("[data-view-match]");
+        selection.addEventListener("change", () => { confirm.disabled = selection.value === ""; });
+        confirm.addEventListener("click", () => {
+          if (selection.value === "" || !matches[Number(selection.value)]) return;
+          dialog.close();
+          show(matches[Number(selection.value)]);
+        });
       });
       input.disabled = false;
       form.querySelector("button").disabled = false;
