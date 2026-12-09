@@ -2,6 +2,7 @@
   "use strict";
 
   const pilotPath = "/jong/orchid-republic-flower-ticket/inventory-scanner-pilot";
+  const pilotCountWorkspace = "/jong/orchid-republic-flower-ticket/inventory-transfer-approvals#view_7027";
   const productionPilot = globalThis.location?.pathname?.replace(/\/$/, "") === pilotPath;
   const APP_ID = productionPilot ? "5730b2d42990999c25956b2a" : "6295c09d313de3001ea4047e";
   const PAGE = {
@@ -1083,7 +1084,8 @@
         const selected = state.selected;
         const lines = selected ? linesFor(selected) : [];
         const review = selected ? `<p class="iw-section-label">Count sheet (${lines.length} lines)</p><div class="iw-count-lines">${lines.map(line => `<div><span><strong>${html(raw(line, FIELD.countLine.name))}</strong><small>Item code ${html(raw(line, FIELD.countLine.sku) || raw(line, FIELD.countLine.supplierSku) || "—")}</small></span><b>${number.format(numeric(raw(line, FIELD.countLine.counted)))}</b></div>`).join("") || '<p class="iw-empty">No lines recorded for this count.</p>'}</div>` : "";
-        panel.innerHTML = `<p class="iw-note">Manager pilot: start a count draft or review saved lines. Item entry and submission are not available here yet.</p>${selected ? `<article class="iw-compact-product"><strong>${html(raw(selected, FIELD.count.code))}</strong><span>${html(raw(selected, FIELD.count.location))} · ${html(raw(selected, FIELD.count.status))}</span></article>` : ""}${review}<div class="iw-request-list">${state.counts.map(row => `<button type="button" class="iw-request-item" data-open-count="${html(row.id)}"><strong>${html(raw(row, FIELD.count.code))}</strong><span>${html(raw(row, FIELD.count.location))} · ${html(raw(row, FIELD.count.status))}</span></button>`).join("") || '<p class="iw-empty">No counts yet.</p>'}</div>`;
+        const manage = `<p class="iw-note">To record items or submit a draft, open the Manager workspace and select Edit on its row under Inventory Counts.</p><p><a href="${pilotCountWorkspace}">Open count workspace</a></p>`;
+        panel.innerHTML = `${selected ? `<article class="iw-compact-product"><strong>${html(raw(selected, FIELD.count.code))}</strong><span>${html(raw(selected, FIELD.count.location))} · ${html(raw(selected, FIELD.count.status))}</span></article>` : ""}${review}<div class="iw-request-list">${state.counts.map(row => `<button type="button" class="iw-request-item" data-open-count="${html(row.id)}"><strong>${html(raw(row, FIELD.count.code))}</strong><span>${html(raw(row, FIELD.count.location))} · ${html(raw(row, FIELD.count.status))}</span></button>`).join("") || '<p class="iw-empty">No counts yet.</p>'}</div>${manage}`;
         return;
       }
       const panel = root.querySelector("[data-session]");
