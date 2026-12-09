@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 
 const source = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "knack-inventory-workflows.js"), "utf8");
 const styles = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "knack-inventory-workflows.css"), "utf8");
-const instrumented = source.replace(/\}\)\(\);\s*$/, "globalThis.labelTest = { LABEL_SIZE, LABEL_PRINTER, printLabels, labelSheetMarkup, zebraLabelFile, findPilotMatches, findPilotProduct, balancesFor, transferPostingCode, pilotRequestAllowed, resolvePilotRoute, withInventoryDeadline, PAGE }; })();");
+const instrumented = source.replace(/\}\)\(\);\s*$/, "globalThis.labelTest = { LABEL_SIZE, LABEL_PRINTER, printLabels, labelSheetMarkup, zebraLabelFile, findPilotMatches, findPilotProduct, balancesFor, transferPostingCode, pilotRequestAllowed, resolvePilotRoute, withInventoryDeadline, isCountLineFor, PAGE }; })();");
 
 test("request fulfillment uses the same ledger key on retries", () => {
   const { transferPostingCode } = loadLabelCode();
@@ -82,10 +82,20 @@ test("ORFT1 count draft cannot write status, submission, or stock fields", () =>
   const body = { field_1623: "COUNT-4d3e2b1a-7766-4554-a333-111122223333", field_1661: "a".repeat(24), field_1662: "All Items", field_1675: true };
   const allowed = (fields, view = PAGE.counts.addCount, method = "POST") => pilotRequestAllowed(view, { method, body: fields });
   assert.equal(pilotRequestAllowed(PAGE.counts.counts), true);
+  assert.equal(pilotRequestAllowed(PAGE.counts.lines), true);
+  assert.equal(allowed(body, PAGE.counts.lines), false);
   assert.equal(allowed(body), true);
   assert.equal(allowed({ ...body, field_1663: "Approved" }), false);
   assert.equal(allowed({ ...body, field_1601: 1 }), false);
   assert.equal(allowed(body, PAGE.counts.counts, "PUT"), false);
+});
+
+test("ORFT1 count review matches the actual parent record, not its label", () => {
+  const { isCountLineFor } = loadLabelCode("Windows", true);
+  const count = { id: "first", field_1623: "COUNT-Test" };
+  assert.equal(isCountLineFor({ field_1664_raw: [{ id: "first", identifier: "COUNT-Test" }] }, count), true);
+  assert.equal(isCountLineFor({ field_1664_raw: [{ id: "second", identifier: "COUNT-Test" }] }, count), false);
+  assert.equal(isCountLineFor({ field_1664: "COUNT-Test" }, count), false);
 });
 
 test("ORFT1 receiving sends only positive receipts to the dedicated form", () => {

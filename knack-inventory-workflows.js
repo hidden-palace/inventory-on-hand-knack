@@ -119,9 +119,11 @@
     PAGE.usage = { scene: "scene_4057", view: "view_7025", hidden: [] };
     PAGE.counts = {
       counts: { scene: "scene_4057", view: "view_7027" },
+      lines: { scene: "scene_4057", view: "view_7029" },
       addCount: { scene: "scene_4057", view: "view_7026" }, hidden: []
     };
     FIELD.count = { code: "field_1623", location: "field_1661", scope: "field_1662", status: "field_1663", details: "field_1672", blind: "field_1675" };
+    FIELD.countLine = { code: "field_1638", count: "field_1664", sku: "field_1665", supplierSku: "field_1666", name: "field_1667", counted: "field_1668" };
     FIELD.request = {
       code: "field_1618", notes: "field_1643", status: "field_1644", source: "field_1645",
       destination: "field_1646", needed: "field_1647"
@@ -160,6 +162,10 @@
     const value = record?.[key + "_raw"] ?? record?.[key];
     const first = Array.isArray(value) ? value[0] : value;
     return first?.id ?? first;
+  }
+
+  function isCountLineFor(line, countRecord) {
+    return Boolean(countRecord?.id) && connectionId(line, FIELD.countLine.count) === countRecord.id;
   }
 
   function transferPostingCode(requestId, productId) {
@@ -344,7 +350,7 @@
   }
 
   function pilotRequestAllowed(view, options = {}) {
-    if (!options.method) return [PAGE.labels.items, PAGE.labels.locations, PAGE.labels.ledger, PAGE.labels.categories, PAGE.transfers.requests, PAGE.counts.counts].includes(view);
+    if (!options.method) return [PAGE.labels.items, PAGE.labels.locations, PAGE.labels.ledger, PAGE.labels.categories, PAGE.transfers.requests, PAGE.counts.counts, PAGE.counts.lines].includes(view);
     if (options.method === "POST" && view === PAGE.counts.addCount && !options.id) {
       const k = FIELD.count, body = options.body;
       const allowed = new Set([k.code, k.location, k.scope, k.details, k.blind]);
@@ -1043,7 +1049,7 @@
       status(root, "Loading live count sheets...");
       try {
         const [countRows, lineRows, productRows, txRows, locationRows] = await Promise.all([
-          records(PAGE.counts.counts), productionPilot ? [] : records(PAGE.counts.lines), productionPilot ? [] : records(PAGE.lookup.items),
+          records(PAGE.counts.counts), records(PAGE.counts.lines), productionPilot ? [] : records(PAGE.lookup.items),
           productionPilot ? [] : records(PAGE.lookup.transactions), records(PAGE.lookup.locations)
         ]);
         state.counts = countRows;
@@ -1064,8 +1070,8 @@
       } catch (error) { status(root, error.message, true); }
     };
     const linesFor = countRecord => state.lines.filter(row =>
-      connectionId(row, FIELD.countLine.count) === countRecord.id ||
-      String(raw(row, FIELD.countLine.count)) === String(raw(countRecord, FIELD.count.code))
+      isCountLineFor(row, countRecord) ||
+      (!productionPilot && String(raw(row, FIELD.countLine.count)) === String(raw(countRecord, FIELD.count.code)))
     );
     const renderCounts = () => {
       const target = root.querySelector("[data-counts]");
@@ -1075,7 +1081,9 @@
       if (productionPilot) {
         const panel = root.querySelector("[data-session]");
         const selected = state.selected;
-        panel.innerHTML = `<p class="iw-note">Manager pilot: start or review a count draft. Item entry and submission are not available here yet.</p>${selected ? `<article class="iw-compact-product"><strong>${html(raw(selected, FIELD.count.code))}</strong><span>${html(raw(selected, FIELD.count.location))} · ${html(raw(selected, FIELD.count.status))}</span></article>` : ""}<div class="iw-request-list">${state.counts.map(row => `<button type="button" class="iw-request-item" data-open-count="${html(row.id)}"><strong>${html(raw(row, FIELD.count.code))}</strong><span>${html(raw(row, FIELD.count.location))} · ${html(raw(row, FIELD.count.status))}</span></button>`).join("") || '<p class="iw-empty">No counts yet.</p>'}</div>`;
+        const lines = selected ? linesFor(selected) : [];
+        const review = selected ? `<p class="iw-section-label">Count sheet (${lines.length} lines)</p><div class="iw-count-lines">${lines.map(line => `<div><span><strong>${html(raw(line, FIELD.countLine.name))}</strong><small>Item code ${html(raw(line, FIELD.countLine.sku) || raw(line, FIELD.countLine.supplierSku) || "—")}</small></span><b>${number.format(numeric(raw(line, FIELD.countLine.counted)))}</b></div>`).join("") || '<p class="iw-empty">No lines recorded for this count.</p>'}</div>` : "";
+        panel.innerHTML = `<p class="iw-note">Manager pilot: start a count draft or review saved lines. Item entry and submission are not available here yet.</p>${selected ? `<article class="iw-compact-product"><strong>${html(raw(selected, FIELD.count.code))}</strong><span>${html(raw(selected, FIELD.count.location))} · ${html(raw(selected, FIELD.count.status))}</span></article>` : ""}${review}<div class="iw-request-list">${state.counts.map(row => `<button type="button" class="iw-request-item" data-open-count="${html(row.id)}"><strong>${html(raw(row, FIELD.count.code))}</strong><span>${html(raw(row, FIELD.count.location))} · ${html(raw(row, FIELD.count.status))}</span></button>`).join("") || '<p class="iw-empty">No counts yet.</p>'}</div>`;
         return;
       }
       const panel = root.querySelector("[data-session]");
