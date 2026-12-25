@@ -7,7 +7,16 @@ import { fileURLToPath } from "node:url";
 
 const source = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "knack-inventory-workflows.js"), "utf8");
 const styles = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "knack-inventory-workflows.css"), "utf8");
-const instrumented = source.replace(/\}\)\(\);\s*$/, "globalThis.labelTest = { LABEL_SIZE, LABEL_PRINTER, printLabels, labelSheetMarkup, zebraLabelFile, findPilotMatches, findPilotProduct, balancesFor, transferPostingCode, pilotRequestAllowed, resolvePilotRoute, withInventoryDeadline, isCountLineFor, PAGE }; })();");
+const instrumented = source.replace(/\}\)\(\);\s*$/, "globalThis.labelTest = { LABEL_SIZE, LABEL_PRINTER, printLabels, labelSheetMarkup, zebraLabelFile, findPilotMatches, findPilotProduct, balancesFor, transferPostingCode, pilotRequestAllowed, resolvePilotRoute, withInventoryDeadline, isCountLineFor, collectLedgerPages, PAGE }; })();");
+
+test("ORFT1 ledger reads all pages and refuses partial or duplicated data", async () => {
+  const { collectLedgerPages } = loadLabelCode();
+  const page = id => ({ records: [{ id }], total_pages: 2, total_records: 2 });
+  assert.deepEqual(Array.from(await collectLedgerPages(page('a'), async n => { assert.equal(n, 2); return page('b'); }), r => r.id), ['a', 'b']);
+  await assert.rejects(collectLedgerPages(page('a'), async () => page('a')), /changed/);
+  await assert.rejects(collectLedgerPages(page('a'), async () => ({ ...page('b'), records: [] })), /completely/);
+  assert.equal((await collectLedgerPages({ records: [], total_pages: 0, total_records: 0 }, async () => assert.fail())).length, 0);
+});
 
 test("request fulfillment uses the same ledger key on retries", () => {
   const { transferPostingCode } = loadLabelCode();

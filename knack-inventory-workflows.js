@@ -323,8 +323,10 @@
     if (productionPilot && !userToken) throw new Error("Sign in to access the ORFT1 inventory catalog.");
     return withInventoryDeadline(async signal => {
     const id = options.id ? `/${options.id}` : "";
+    const readScope = !options.method && productionPilot && view === PAGE.labels.ledger;
     const query = new URLSearchParams({ page: "1", rows_per_page: "1000" });
     if (options.filters?.length) query.set("filters", JSON.stringify({ match: "and", rules: options.filters }));
+    const readPage = async () => {
     const response = await fetch(
       `https://api.knack.com/v1/pages/${view.scene}/views/${view.view}/records${id}${options.method ? "" : `?${query}`}`,
       {
@@ -347,8 +349,35 @@
       const message = payload?.errors?.[0]?.message || payload?.message || `Knack request failed (${response.status}).`;
       throw new Error(message);
     }
-    return options.method ? payload : (payload.records || []);
+    return payload;
+    };
+    const first = await readPage();
+    if (options.method) return first;
+    if (!readScope) return first.records || [];
+    return collectLedgerPages(first, page => {
+      query.set("page", String(page));
+      return readPage();
     });
+    });
+  }
+
+  async function collectLedgerPages(first, readPage) {
+    const { total_pages, total_records } = first;
+    if (!Number.isInteger(total_pages) || total_pages < 0 || total_pages > 100 || !Number.isInteger(total_records) || total_records < 0) {
+      throw new Error("The ledger returned an incomplete page count. Refresh before using stock balances.");
+    }
+    const ledger = new Map();
+    const add = payload => {
+      if (!Array.isArray(payload.records) || payload.total_pages !== total_pages || payload.total_records !== total_records) throw new Error("The ledger changed while loading. Refresh to try again.");
+      for (const row of payload.records) {
+        if (!row?.id || ledger.has(row.id)) throw new Error("The ledger changed while loading. Refresh to try again.");
+        ledger.set(row.id, row);
+      }
+    };
+    add(first);
+    for (let page = 2; page <= total_pages; page++) add(await readPage(page));
+    if (ledger.size !== total_records) throw new Error("The ledger could not be loaded completely. Refresh to try again.");
+    return [...ledger.values()];
   }
 
   function pilotRequestAllowed(view, options = {}) {

@@ -29,3 +29,18 @@ These tables are isolated from legacy ORFT1 records and have no production workf
 
 - Manager-only approval queue `scene_4057`, grid `view_7018`. Source filter verified after reload: Status is Submitted. Registration is disabled. Its record edit child is `scene_4059`, form `view_7019`. Request identity, notes, requester, locations and deadline are read-only; decision, approver, decline reason and approval date are editable. It is not a complete fulfillment flow, and the queue filter must not be treated as authorization for the record write.
 - Transfer Intake `scene_4060` is temporarily restricted to Manager during setup. Native create form `view_7021` has five writable inputs: Request Code, Notes, Source Location, Destination Location, and Needed By. Status and approver inputs were removed and verified absent from the live form. A native record action sets Status to Submitted and Requested Date to the current date; both settings were verified after a fresh Builder load. A standalone line form draft was discarded because it did not restrict selection to eligible parent requests. Next: bind line entry to an eligible parent and verify requester access before restoring Inventorist. No test records or stock movements were entered.
+
+## Parity acceptance checklist
+
+| Workflow | Current evidence | Remaining acceptance |
+|---|---|---|
+| Navigation | ORFT2 Builder pin `3a5edf9`; ORFT1 live dropdown has Scanner Menu, Lookup, Transfer Requests, Count, Print Labels. | ORFT2 end-user login required for a live visual comparison. |
+| Transfer intake | Manager intake and parent-bound Manager item entry are live. New local submission workflow keeps a partially saved request in Draft, checks ownership and line binding, and verifies Submitted on retry. | No production requester adapter yet. Native grid wizard was scoped to logged-in Manager; no broad staff views were saved. Wire server-verified staff identity or a Knack own-record route and test it with Inventorist access. |
+| Transfer decision and fulfillment | Manager decision rules are live; separate Process Approved Transfer exists in ORFT2 code. ORFT1 transfer adapter is fixture-tested. | Activate only once a trusted writer can serialize competing deductions and an isolated integration run confirms ledger and status reconciliation. |
+| Count | Manager draft and connected line forms; submission checks at least one saved line. | End-to-end count submission and any separate approved adjustment reconciliation are unverified. |
+| Receipt | `view_7037` release opens and validates an empty form without writing. | A real Inventorist receipt and a matching destination balance. |
+| Usage, damage, adjustment | Manager forms previously loaded. Production Usage requires order number and currently stores a substitution in notes rather than the ORFT2 linked field. | Verify saved transactions with authorized fixtures; do not imply recipe-based deduction or a linked substitution field in ORFT1. |
+| Lookup and supplier catalog | ORFT1 Vase Inventory List is the scanner catalog; ambiguous internal codes cannot be assigned per-location movements. | Separate supplier-price catalog coverage is not reconciled; not an opening-stock source. |
+| Print Labels | Live 3 × 2 preview, price, supplier code and barcode verified. | Physical Android Zebra print/scan; ORFT1 print-attempt logging is not wired. |
+
+The local ledger reader now follows pagination and rejects inconsistent totals or duplicate row IDs instead of computing balances from the first page. This source change has not been released to the scanner yet.
