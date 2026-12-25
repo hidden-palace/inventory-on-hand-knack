@@ -104,7 +104,7 @@
       scene: "scene_4055",
       host: "view_7012",
       items: { scene: "scene_4055", view: "view_7013" },
-      hidden: ["view_7013", "view_7014", "view_7015", "view_7016"]
+      hidden: ["view_7013", "view_7014", "view_7015", "view_7016", "view_7037"]
     };
     PAGE.labels.locations = { scene: "scene_4055", view: "view_7014" };
     PAGE.labels.ledger = { scene: "scene_4055", view: "view_7015" };
@@ -115,7 +115,7 @@
       addRequest: { scene: "scene_4060", view: "view_7021" },
       hidden: []
     };
-    PAGE.receiving = { scene: "scene_4057", view: "view_7022", hidden: [] };
+    PAGE.receiving = { scene: "scene_4055", view: "view_7037", hidden: [] };
     PAGE.adjusting = { scene: "scene_4057", view: "view_7023", hidden: [] };
     PAGE.damage = { scene: "scene_4057", view: "view_7024", hidden: [] };
     PAGE.usage = { scene: "scene_4057", view: "view_7025", hidden: [] };
@@ -1655,7 +1655,7 @@
           await records(PAGE.transfers.requests);
           canReceive = true;
           receiveButton.disabled = false;
-          root.querySelector(".iw-note").textContent = pilotDeduction ? "Manager pilot: this transaction deducts stock from the location you select." : pilotAdjustment ? "Manager pilot: adjustments change stock at the location you select." : "Manager pilot: receipts add stock at the destination you select.";
+          root.querySelector(".iw-note").textContent = pilotDeduction ? "Manager pilot: this transaction deducts stock from the location you select." : pilotAdjustment ? "Manager pilot: adjustments change stock at the location you select." : "Receipts add stock at the destination you select.";
         } catch {
           root.querySelector(".iw-note").textContent = "This transaction is available to Managers in this pilot.";
         }
