@@ -43,4 +43,8 @@ These tables are isolated from legacy ORFT1 records and have no production workf
 | Lookup and supplier catalog | ORFT1 Vase Inventory List is the scanner catalog; ambiguous internal codes cannot be assigned per-location movements. | Separate supplier-price catalog coverage is not reconciled; not an opening-stock source. |
 | Print Labels | Live 3 × 2 preview, price, supplier code and barcode verified. | Physical Android Zebra print/scan; ORFT1 print-attempt logging is not wired. |
 
-The local ledger reader now follows pagination and rejects inconsistent totals or duplicate row IDs instead of computing balances from the first page. This source change has not been released to the scanner yet.
+Ledger pagination is live: the reader follows all pages and rejects inconsistent totals or duplicate row IDs instead of computing balances from the first page. On Hand returned 814 rows and four locations; Lookup, Scanner Menu, Classic Orders, and the Classic barcode grid passed read-only smoke checks. Multiple ledger pages were exercised in fixtures, not by seeding live records.
+
+The protected scanner's native views are the rich-text host, four read grids, and the receipt-only form. No secured print-log create view exists there. The ORFT1 screen no longer claims print attempts are logged. The ORFT2 log behavior is unchanged. Before enabling production logging, provision a create-only log view (not a ledger view), with a Knack-stamped actor/time and verified role access; printing must remain synchronous on the original click, independent of the audit request.
+
+No deployable inventory service or shared locking backend was found in this repository. The scoped Knack forms currently write stock directly, so a lock in the transfer adapter alone cannot serialize competing writes. Confirm access to an approved service that can own those writes, or leave fulfillment disabled. No live data or role settings were changed during this verification.
