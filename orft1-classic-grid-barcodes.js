@@ -25,7 +25,7 @@
     svg.setAttribute('width', String(width * 2));
     svg.setAttribute('shape-rendering', 'crispEdges');
     svg.setAttribute('aria-hidden', 'true');
-    svg.style.cssText = 'display:block;background:#fff;margin-bottom:4px;max-width:100%;height:36px;pointer-events:none';
+    svg.style.cssText = 'display:block;background:#fff;margin-bottom:4px;min-width:' + width * 2 + 'px;height:36px;pointer-events:none';
     const bars = doc.createElementNS(ns, 'path');
     bars.setAttribute('fill', '#000');
     bars.setAttribute('d', path);
