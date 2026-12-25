@@ -562,6 +562,16 @@
     }
     return matches[0] || null;
   }
+  function uniquePilotStockItem(product, products) {
+    const sku = product?.sku?.trim().toLowerCase();
+    return !!sku && products.filter(row => row.sku?.trim().toLowerCase() === sku).length === 1;
+  }
+
+  function pilotStockBalance(product, transactions, locations, locationId) {
+    if (!locationId || !locations.some(row => row.id === locationId)) return null;
+    const result = balancesFor(product, transactions, locations);
+    return result.unresolvedLocations ? null : result.locations.find(row => row.id === locationId)?.onHand ?? null;
+  }
   function status(root, message, error = false) {
     const element = root.querySelector("[data-status]");
     element.hidden = !message;
@@ -1746,7 +1756,7 @@
         ${substitutionField}
         ${productionPilot ? '<p class="iw-note">Preview only. Stock posting is not enabled in ORFT1.</p><button type="button" data-scanner-back>Back to Scanner Menu</button>' : ""}
         <button data-save-transaction class="iw-success-button iw-full-button" ${productionPilot ? "disabled" : ""}>${config.saveLabel}</button>
-        <div class="iw-auto-fields"><strong>Set automatically — not on screen</strong><span>Type = ${html(config.displayType || config.type)}</span><span>${html(config.autoLocation)}</span><span>Unit Cost = product cost</span><span>Date = now</span><span>Employee = me</span><span>No. = ${config.prefix}-####</span></div>
+        ${productionPilot ? "" : `<div class="iw-auto-fields"><strong>Set automatically — not on screen</strong><span>Type = ${html(config.displayType || config.type)}</span><span>${html(config.autoLocation)}</span><span>Unit Cost = product cost</span><span>Date = now</span><span>Employee = me</span><span>No. = ${config.prefix}-####</span></div>`}
       </div>`;
       const sourceControl = root.querySelector("[data-source]") || root.querySelector("[data-location]");
       const receiveButton = root.querySelector("[data-save-transaction]");
@@ -1782,24 +1792,55 @@
         return balancesFor(state.selected, state.transactions, state.locations).locations
           .find(row => row.name === locationRow?.name)?.onHand || 0;
       };
+      const showOnHand = () => {
+        const value = productionPilot && state.selected
+          ? pilotStockBalance(state.selected, state.transactions, state.locations, sourceControl?.value)
+          : onHand();
+        root.querySelector("[data-product-on-hand]").textContent = value == null ? "—" : number.format(value);
+      };
+      const clearPilotProduct = () => {
+        state.selected = null;
+        root.querySelector("[data-product-name]").textContent = "— product loads on scan —";
+        root.querySelector("[data-product-code]").textContent = "—";
+        root.querySelector("[data-product-on-hand]").textContent = "—";
+      };
       const renderProduct = product => {
         state.selected = null;
-        if (!product) return status(root, "No live Price List item matched that scan.", true);
+        if (!product) return status(root, productionPilot ? "No Vase Inventory List item matched that scan." : "No live Price List item matched that scan.", true);
         state.selected = product;
         root.querySelector("[data-product-name]").textContent = product.name;
         root.querySelector("[data-product-code]").textContent = product.sku || product.supplierSku || product.barcode || "-";
-        root.querySelector("[data-product-on-hand]").textContent = number.format(onHand());
+        showOnHand();
         status(root, "");
       };
       const findScannedProduct = () => {
         state.selected = null;
         try {
           const query = root.querySelector("[data-product-search]").value;
-          renderProduct(productionPilot ? findPilotProduct(state.products, query) : findProduct(state.products, query));
+          if (!productionPilot) return renderProduct(findProduct(state.products, query));
+          clearPilotProduct();
+          const matches = findPilotMatches(state.products, query);
+          if (!matches.length) return renderProduct(null);
+          const eligible = matches.map(product => uniquePilotStockItem(product, state.products));
+          if (!eligible.some(Boolean)) return status(root, "This code matches catalog records without a unique OR item code. Stock was not selected. Use a unique OR item code for a different item, or have the catalog owner resolve this code.", true);
+          if (matches.length === 1) return renderProduct(matches[0]);
+          status(root, "");
+          const choices = matches.map((product, i) => `<option value="${i}" ${eligible[i] ? "" : "disabled"}>${html([product.name, product.sku, product.supplierItemCode && `Supplier ${product.supplierItemCode}`, !eligible[i] && "Shared or missing OR item code"].filter(Boolean).join(" · "))}</option>`).join("");
+          const dialog = modal(root, "Choose the stock item", `<label>Matching products<select data-stock-match><option value="">Select a product</option>${choices}</select></label>`, `<button value="cancel">Cancel</button><button type="button" class="iw-primary" data-stock-choose disabled>Use item</button>`);
+          const select = dialog.querySelector("[data-stock-match]");
+          const choose = dialog.querySelector("[data-stock-choose]");
+          select.addEventListener("change", () => { choose.disabled = select.value === "" || !eligible[Number(select.value)]; });
+          choose.addEventListener("click", () => {
+            if (choose.disabled) return;
+            dialog.close();
+            renderProduct(matches[Number(select.value)]);
+          });
         } catch (error) { status(root, error.message, true); }
       };
       root.querySelector("[data-product-find]").addEventListener("click", findScannedProduct);
-      root.querySelector("[data-product-search]").addEventListener("input", () => { state.selected = null; });
+      root.querySelector("[data-product-search]").addEventListener("input", () => {
+        if (productionPilot) { clearPilotProduct(); status(root, ""); } else state.selected = null;
+      });
       root.querySelector("[data-product-search]").addEventListener("keydown", event => {
         if (event.key === "Enter") {
           event.preventDefault();
@@ -1807,7 +1848,7 @@
         }
       });
       sourceControl?.addEventListener("change", () => {
-        if (state.selected) root.querySelector("[data-product-on-hand]").textContent = number.format(onHand());
+        if (state.selected) showOnHand();
       });
       const prefillSku = params.get("sku");
       if (prefillSku) {
@@ -1823,7 +1864,7 @@
           const product = state.selected;
           const quantity = Number(root.querySelector("[data-quantity]").value);
           const destination = sourceControl?.value;
-          if (!product?.sku || state.products.filter(p => p.sku.toLowerCase() === product.sku.toLowerCase()).length !== 1) return status(root, "Scan a product with a unique OR item code.", true);
+          if (!uniquePilotStockItem(product, state.products)) return status(root, "Scan a product with a unique OR item code.", true);
           const place = state.locations.find(row => row.id === destination && String(row.status).toLowerCase() === "active" && String(row.type).toLowerCase() !== "staging");
           if (!place) return status(root, pilotDeduction ? "Select an active source location." : pilotAdjustment ? "Select an active adjustment location." : "Select an active receiving location.", true);
           if (!Number.isSafeInteger(quantity) || (pilotAdjustment ? quantity === 0 : quantity <= 0)) return status(root, pilotAdjustment ? "Enter a non-zero whole adjustment." : "Enter a positive whole quantity.", true);

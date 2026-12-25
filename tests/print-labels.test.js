@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 
 const source = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "knack-inventory-workflows.js"), "utf8");
 const styles = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "knack-inventory-workflows.css"), "utf8");
-const instrumented = source.replace(/\}\)\(\);\s*$/, "globalThis.labelTest = { LABEL_SIZE, LABEL_PRINTER, printLabels, labelSheetMarkup, zebraLabelFile, findPilotMatches, findPilotProduct, balancesFor, transaction, transferPostingCode, pilotRequestAllowed, resolvePilotRoute, withInventoryDeadline, isCountLineFor, collectLedgerPages, PAGE, buildPilotPrintAttempt, validPilotPrintAttempt, printThenAudit, pilotPrintAuditView }; })();");
+const instrumented = source.replace(/\}\)\(\);\s*$/, "globalThis.labelTest = { LABEL_SIZE, LABEL_PRINTER, printLabels, labelSheetMarkup, zebraLabelFile, findPilotMatches, findPilotProduct, uniquePilotStockItem, pilotStockBalance, balancesFor, transaction, transferPostingCode, pilotRequestAllowed, resolvePilotRoute, withInventoryDeadline, isCountLineFor, collectLedgerPages, PAGE, buildPilotPrintAttempt, validPilotPrintAttempt, printThenAudit, pilotPrintAuditView }; })();");
 
 test("ORFT1 ledger reads all pages and refuses partial or duplicated data", async () => {
   const { collectLedgerPages } = loadLabelCode();
@@ -86,6 +86,21 @@ test("ORFT1 ledger accounts for one transfer across stable location IDs and leav
   const unresolved = balancesFor({ sku: "VASE" }, rows, locations);
   assert.deepEqual(Array.from(unresolved.locations, l => l.onHand), [5, 2, 0, 5]);
   assert.equal(unresolved.unresolvedLocations, 1);
+});
+
+test("stock eligibility is independent of a shared supplier code and balance requires an exact location", () => {
+  const { findPilotMatches, uniquePilotStockItem, pilotStockBalance } = loadLabelCode("Android", true);
+  const first = { sku: "OR-A", supplierItemCode: "616" };
+  const second = { sku: "OR-B", supplierItemCode: "616" };
+  const products = [first, second, { sku: "or-b", supplierItemCode: "615" }];
+  assert.deepEqual(Array.from(findPilotMatches(products, "616"), p => uniquePilotStockItem(p, products)), [true, false]);
+  const [pd, sm] = ["a".repeat(24), "b".repeat(24)];
+  const locations = [{ id: pd, name: "Warehouse" }, { id: sm, name: "Warehouse" }];
+  const ledger = [{ sku: "OR-A", quantity: 4, type: "Receiving Transaction", destinationId: sm }];
+  assert.equal(pilotStockBalance(first, ledger, locations, ""), null);
+  assert.equal(pilotStockBalance(first, ledger, locations, pd), 0);
+  assert.equal(pilotStockBalance(first, ledger, locations, sm), 4);
+  assert.equal(pilotStockBalance(first, [...ledger, { ...ledger[0], destinationId: "" }], locations, sm), null);
 });
 
 test("a stuck Knack read reports a retryable error and aborts", async () => {
