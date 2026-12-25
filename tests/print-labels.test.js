@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 
 const source = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "knack-inventory-workflows.js"), "utf8");
 const styles = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "knack-inventory-workflows.css"), "utf8");
-const instrumented = source.replace(/\}\)\(\);\s*$/, "globalThis.labelTest = { LABEL_SIZE, LABEL_PRINTER, printLabels, labelSheetMarkup, zebraLabelFile, findPilotMatches, findPilotProduct, balancesFor, transferPostingCode, pilotRequestAllowed, resolvePilotRoute, withInventoryDeadline, isCountLineFor, collectLedgerPages, PAGE, buildPilotPrintAttempt, validPilotPrintAttempt, printThenAudit, pilotPrintAuditView }; })();");
+const instrumented = source.replace(/\}\)\(\);\s*$/, "globalThis.labelTest = { LABEL_SIZE, LABEL_PRINTER, printLabels, labelSheetMarkup, zebraLabelFile, findPilotMatches, findPilotProduct, balancesFor, transaction, transferPostingCode, pilotRequestAllowed, resolvePilotRoute, withInventoryDeadline, isCountLineFor, collectLedgerPages, PAGE, buildPilotPrintAttempt, validPilotPrintAttempt, printThenAudit, pilotPrintAuditView }; })();");
 
 test("ORFT1 ledger reads all pages and refuses partial or duplicated data", async () => {
   const { collectLedgerPages } = loadLabelCode();
@@ -66,6 +66,26 @@ test("ORFT1 route keeps transaction screens under Scanner Menu and rejects unkno
   assert.deepEqual(route("?inventory=scanner&transaction=transfer"), { section: "transfers", child: null });
   assert.deepEqual(route("?inventory=labels&transaction=usage"), { section: "labels", child: null });
   assert.deepEqual(route("?inventory=__proto__&transaction=unknown"), { section: "scanner", child: null });
+});
+
+test("ORFT1 ledger accounts for one transfer across stable location IDs and leaves other SKUs alone", () => {
+  const { balancesFor, transaction } = loadLabelCode("Android", true);
+  const [pd, sm, so, supplier] = ["a", "b", "c", "d"].map(x => x.repeat(24));
+  const locations = [pd, sm, so, supplier].map((id, i) => ({ id, name: ["Warehouse", "Warehouse", "Sherman Oaks", "Supplier"][i] }));
+  const row = (type, quantity, source, dest, sku = "VASE") => transaction({ field_1600: sku, field_1601: quantity, field_1602: type,
+    field_1603: "Warehouse", field_1604: "Warehouse",
+    field_1603_raw: source ? [{ id: source, identifier: "Old warehouse name" }] : [],
+    field_1604_raw: dest ? [{ id: dest, identifier: "Old warehouse name" }] : [] });
+  const rows = [row("Receiving Transaction", 10, supplier, pd), row("Inventory Transfer", 4, pd, sm),
+    row("Order Usage", 2, sm, null), row("Damage", 1, pd, null), row("Receiving Transaction", 5, null, supplier),
+    row("Order Usage", 50, pd, null, "Other SKU")];
+  const result = balancesFor({ sku: "VASE" }, rows, locations);
+  assert.deepEqual(Array.from(result.locations, l => l.onHand), [5, 2, 0, 5]);
+  assert.equal(result.unresolvedLocations, 0);
+  rows.push(row("Inventory Transfer", 2, pd, null));
+  const unresolved = balancesFor({ sku: "VASE" }, rows, locations);
+  assert.deepEqual(Array.from(unresolved.locations, l => l.onHand), [5, 2, 0, 5]);
+  assert.equal(unresolved.unresolvedLocations, 1);
 });
 
 test("a stuck Knack read reports a retryable error and aborts", async () => {

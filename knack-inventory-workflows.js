@@ -455,6 +455,8 @@
       barcode: String(raw(record, FIELD.transaction.barcode) || "").trim(),
       source: raw(record, FIELD.transaction.source),
       destination: raw(record, FIELD.transaction.destination),
+      sourceId: ledgerLocationId(record, FIELD.transaction.source),
+      destinationId: ledgerLocationId(record, FIELD.transaction.destination),
       type: raw(record, FIELD.transaction.type),
       quantity: numeric(raw(record, FIELD.transaction.quantity)),
       cost: numeric(raw(record, FIELD.transaction.cost)),
@@ -463,6 +465,12 @@
       user: raw(record, FIELD.transaction.user),
       notes: raw(record, FIELD.transaction.notes)
     };
+  }
+  function ledgerLocationId(record, field) {
+    const value = record?.[field + "_raw"];
+    const one = Array.isArray(value) ? (value.length === 1 ? value[0] : null) : value;
+    const id = typeof one === "string" ? one : one?.id;
+    return typeof id === "string" && /^[a-f0-9]{24}$/i.test(id) ? id.toLowerCase() : "";
   }
   function mapLocation(record) {
     return {
@@ -481,32 +489,42 @@
     // Opening quantities are separate from the movement ledger and must be
     // supplied by location record ID. An absent opening starts at zero without
     // creating a stock record or borrowing the catalog-wide quantity.
-    const totals = new Map(locations.map(row => [row.name, openingByLocation.get(row.id) ?? 0]));
+    const locationKey = row => productionPilot ? String(row.id).toLowerCase() : row.name;
+    const totals = new Map(locations.map(row => [locationKey(row), openingByLocation.get(row.id) ?? 0]));
     const rows = transactions.filter(row => matches(row, product)).sort((a, b) => new Date(a.date) - new Date(b.date));
+    let unresolvedLocations = 0;
     let running = [...totals.values()].reduce((sum, quantity) => sum + quantity, 0);
     rows.forEach(tx => {
       const type = String(tx.type || "").toLowerCase();
       const amount = Math.abs(tx.quantity);
+      // In ORFT1, a display caption is not a stock identity. Never fall back
+      // to a same-named location if the ledger lacks a connection ID.
+      const source = productionPilot ? tx.sourceId : tx.source;
+      const destination = productionPilot ? tx.destinationId : tx.destination;
       let delta = 0;
       tx.in = 0;
       tx.out = 0;
       if (type.includes("transfer")) {
-        if (tx.source) totals.set(tx.source, (totals.get(tx.source) || 0) - amount);
-        if (tx.destination) totals.set(tx.destination, (totals.get(tx.destination) || 0) + amount);
+        if (productionPilot && (!source || !destination || source === destination)) { unresolvedLocations++; return; }
+        if (source) totals.set(source, (totals.get(source) || 0) - amount);
+        if (destination) totals.set(destination, (totals.get(destination) || 0) + amount);
         tx.in = amount;
         tx.out = amount;
       } else if (type.includes("receiv") || type.includes("return") || type.includes("beginning")) {
-        const target = tx.destination || tx.source;
+        const target = productionPilot && type.includes("receiv") ? destination : destination || source;
+        if (productionPilot && !target) { unresolvedLocations++; return; }
         if (target) totals.set(target, (totals.get(target) || 0) + amount);
         tx.in = amount;
         delta = amount;
       } else if (type.includes("order") || type.includes("damage") || type.includes("waste")) {
-        const target = tx.source || tx.destination;
+        const target = productionPilot ? source : source || destination;
+        if (productionPilot && !target) { unresolvedLocations++; return; }
         if (target) totals.set(target, (totals.get(target) || 0) - amount);
         tx.out = amount;
         delta = -amount;
       } else {
-        const target = tx.destination || tx.source;
+        const target = destination || source;
+        if (productionPilot && !target) { unresolvedLocations++; return; }
         if (target) totals.set(target, (totals.get(target) || 0) + tx.quantity);
         delta = tx.quantity;
         if (delta >= 0) tx.in = delta; else tx.out = Math.abs(delta);
@@ -514,7 +532,7 @@
       running += delta;
       tx.balance = running;
     });
-    return { rows, locations: locations.map(row => ({ ...row, onHand: totals.get(row.name) || 0 })) };
+    return { rows, unresolvedLocations, locations: locations.map(row => ({ ...row, onHand: totals.get(locationKey(row)) || 0 })) };
   }
   function findProduct(products, query) {
     const value = String(query || "").trim().toLowerCase();
@@ -655,7 +673,9 @@
           if (!product.sku || skuCounts.get(product.sku.toLowerCase()) > 1) {
             return [...identity, ...places.map(() => "—"), product.sku ? "Shared item code" : "Missing item code"];
           }
-          const quantities = balancesFor(product, movements, places).locations.map(row => row.onHand);
+          const balances = balancesFor(product, movements, places);
+          if (balances.unresolvedLocations) return [...identity, ...places.map(() => "—"), "Unmapped movement"];
+          const quantities = balances.locations.map(row => row.onHand);
           return [...identity, ...quantities.map(value => number.format(value)), number.format(quantities.reduce((a, b) => a + b, 0))];
         });
       } else {
@@ -715,11 +735,12 @@
         root.querySelector("[data-identity]").textContent = [product.sku, product.supplierItemCode && `Supplier item code: ${product.supplierItemCode}`].filter(Boolean).join(" · ");
         root.querySelector("[data-total]").textContent = product.catalogQuantity == null ? "Unavailable" : number.format(product.catalogQuantity);
         const shared = !product.sku || products.filter(row => row.sku.toLowerCase() === product.sku.toLowerCase()).length > 1;
-        const balances = shared ? null : balancesFor(product, movements, locations);
+        const calculated = shared ? null : balancesFor(product, movements, locations);
+        const balances = calculated?.unresolvedLocations ? null : calculated;
         root.querySelector("[data-module-total]").textContent = balances ? number.format(balances.locations.reduce((sum, row) => sum + row.onHand, 0)) : "Unavailable";
         root.querySelector("[data-location-balances]").innerHTML = balances ? balances.locations.map(row => `<div class="iw-balance-value"><span>${html(row.name)}</span><strong>${number.format(row.onHand)}</strong></div>`).join("") : "";
         root.querySelector("[data-movement-count]").textContent = balances ? number.format(balances.rows.length) : "—";
-        balanceNote.textContent = shared ? "This record does not have a unique internal item code, so location balances and ledger movements cannot be attributed to it." : "Location balances start at provisional zero until opening stock is loaded. Recorded catalog quantity is separate.";
+        balanceNote.textContent = shared ? "This record does not have a unique internal item code, so location balances and ledger movements cannot be attributed to it." : calculated?.unresolvedLocations ? "Location balances are unavailable because at least one ledger movement is missing a valid location connection." : "Location balances start at provisional zero until opening stock is loaded. Recorded catalog quantity is separate.";
         result.hidden = false;
         status(root, "");
       };
@@ -1825,7 +1846,9 @@
           try {
             if ((pilotDeduction || (pilotAdjustment && quantity < 0)) && !pendingReceipt) {
               const ledger = (await records(PAGE.labels.ledger)).map(transaction);
-              const available = balancesFor(product, ledger, [place]).locations[0].onHand;
+              const checkedBalance = balancesFor(product, ledger, [place]);
+              if (checkedBalance.unresolvedLocations) throw new Error("Stock cannot be verified: this item's ledger contains a movement without a valid location connection.");
+              const available = checkedBalance.locations[0].onHand;
               if (available < Math.abs(quantity)) throw new Error(`Only ${number.format(available)} is on hand at ${place.name}.`);
             }
             pendingReceipt ||= { fingerprint, code: `${config.prefix}-${crypto.randomUUID()}` };
