@@ -147,6 +147,14 @@
   const money = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
   const LABEL_SIZE = "3 × 2 inch";
   const LABEL_PRINTER = "Zebra ZD421";
+  // Leave unset until Knack enforces create-only access and stamps the actor and time.
+  const pilotPrintAuditView = null;
+  const pilotPrintAudit = {
+    code: "field_1628", sourceType: "field_1681", source: "field_1682",
+    sku: "field_1683", supplierSku: "field_1684", supplierItemCode: "field_1685",
+    name: "field_1686", quantity: "field_1687", size: "field_1688", printer: "field_1689",
+    reprint: "field_1692"
+  };
 
   function raw(record, key) {
     const value = record?.[key + "_raw"] ?? record?.[key];
@@ -381,6 +389,9 @@
   }
 
   function pilotRequestAllowed(view, options = {}) {
+    if (pilotPrintAuditView && view === pilotPrintAuditView) {
+      return options.method === "POST" && !options.id && validPilotPrintAttempt(options.body);
+    }
     if (!options.method) return [PAGE.labels.items, PAGE.labels.locations, PAGE.labels.ledger, PAGE.labels.categories, PAGE.transfers.requests, PAGE.counts.counts, PAGE.counts.lines].includes(view);
     if (options.method === "POST" && view === PAGE.counts.addCount && !options.id) {
       const k = FIELD.count, body = options.body;
@@ -1382,6 +1393,40 @@
     }
   }
 
+  function buildPilotPrintAttempt(entry) {
+    const f = pilotPrintAudit;
+    const product = entry.product;
+    return {
+      [f.code]: `PRINT-${crypto.randomUUID()}`, [f.sourceType]: "Vase Inventory List", [f.source]: product.id,
+      [f.sku]: product.sku, [f.supplierSku]: product.supplierSku,
+      [f.supplierItemCode]: product.supplierItemCode, [f.name]: product.name,
+      [f.quantity]: Number(entry.quantity), [f.size]: LABEL_SIZE, [f.printer]: LABEL_PRINTER,
+      [f.reprint]: entry.reprint === true
+    };
+  }
+
+  function validPilotPrintAttempt(body) {
+    const f = pilotPrintAudit;
+    const fields = Object.values(f);
+    return !!body && Object.keys(body).length === fields.length && fields.every(key => Object.hasOwn(body, key)) &&
+      typeof body[f.code] === "string" && /^PRINT-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(body[f.code]) &&
+      body[f.sourceType] === "Vase Inventory List" && typeof body[f.source] === "string" && /^[a-f0-9]{24}$/i.test(body[f.source]) &&
+      [f.sku, f.supplierSku, f.supplierItemCode, f.name].every(key => typeof body[key] === "string" && body[key].length <= 255) &&
+      !!body[f.name].trim() && Number.isSafeInteger(body[f.quantity]) && body[f.quantity] >= 1 && body[f.quantity] <= 999 &&
+      body[f.size] === LABEL_SIZE && body[f.printer] === LABEL_PRINTER && typeof body[f.reprint] === "boolean";
+  }
+
+  // Native printing needs the original tap. Never await a log or retry a possibly saved attempt.
+  function printThenAudit(entries, auditView, onAuditError, post = create) {
+    printLabels(entries);
+    if (!auditView) return;
+    void Promise.resolve().then(async () => {
+      const records = entries.map(buildPilotPrintAttempt);
+      if (!records.every(validPilotPrintAttempt)) throw new Error("Invalid print audit metadata.");
+      for (const body of records) await post(auditView, body);
+    }).catch(onAuditError);
+  }
+
   async function mountLabels(host) {
     host.innerHTML = base("Print Labels", "LABEL UI", "", "labels");
     const root = host.querySelector(".iw-shell");
@@ -1489,9 +1534,15 @@
           return status(root, "Each label quantity must be between 1 and 999.", true);
         }
         status(root, "");
-        try { printLabels(entries); }
+        try {
+          if (productionPilot) {
+            printThenAudit(entries, pilotPrintAuditView, () => status(root, "Print dialog was requested, but the attempt log could not be saved.", true));
+            if (pilotPrintAuditView) state.queue.forEach(entry => { entry.reprint = true; });
+            return;
+          }
+          printLabels(entries);
+        }
         catch (error) { return status(root, `Unable to open printing: ${error.message}`, true); }
-      if (productionPilot) return;
         try {
           const user = await currentUser();
           for (const entry of entries) {

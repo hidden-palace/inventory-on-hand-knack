@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
@@ -7,7 +8,7 @@ import { fileURLToPath } from "node:url";
 
 const source = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "knack-inventory-workflows.js"), "utf8");
 const styles = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "knack-inventory-workflows.css"), "utf8");
-const instrumented = source.replace(/\}\)\(\);\s*$/, "globalThis.labelTest = { LABEL_SIZE, LABEL_PRINTER, printLabels, labelSheetMarkup, zebraLabelFile, findPilotMatches, findPilotProduct, balancesFor, transferPostingCode, pilotRequestAllowed, resolvePilotRoute, withInventoryDeadline, isCountLineFor, collectLedgerPages, PAGE }; })();");
+const instrumented = source.replace(/\}\)\(\);\s*$/, "globalThis.labelTest = { LABEL_SIZE, LABEL_PRINTER, printLabels, labelSheetMarkup, zebraLabelFile, findPilotMatches, findPilotProduct, balancesFor, transferPostingCode, pilotRequestAllowed, resolvePilotRoute, withInventoryDeadline, isCountLineFor, collectLedgerPages, PAGE, buildPilotPrintAttempt, validPilotPrintAttempt, printThenAudit, pilotPrintAuditView }; })();");
 
 test("ORFT1 ledger reads all pages and refuses partial or duplicated data", async () => {
   const { collectLedgerPages } = loadLabelCode();
@@ -32,6 +33,7 @@ function loadLabelCode(userAgent = "Windows", production = false) {
   const classes = new Set();
   const context = {
     URLSearchParams,
+    crypto: { randomUUID },
     location: production ? { pathname: "/jong/orchid-republic-flower-ticket/inventory-scanner-pilot" } : undefined,
     navigator: { userAgent, maxTouchPoints: 0 },
     document: {
@@ -199,6 +201,46 @@ test("print failures clean the page and surface an error", () => {
   assert.throws(() => printLabels([{ quantity: 1, product: { name: "Test", barcode: "41636", sku: "ABC", price: 1 } }]), /Printing unavailable/);
   assert.equal(nodes.has("iw-print-sheet"), false);
   assert.equal(classes.has("iw-printing"), false);
+});
+
+const auditEntry = { quantity: 2, reprint: true, product: {
+  id: "a".repeat(24), name: "Test Vase", barcode: "41636", sku: "OR-VASE", supplierSku: "SKU-1", supplierItemCode: "001104", price: 29.95
+} };
+
+test("print audit maps the selected catalog record and never accepts actor or time", () => {
+  const { buildPilotPrintAttempt, validPilotPrintAttempt, pilotPrintAuditView } = loadLabelCode("Android", true);
+  const body = buildPilotPrintAttempt(auditEntry);
+  assert.equal(pilotPrintAuditView, null);
+  assert.equal(body.field_1682, auditEntry.product.id);
+  assert.equal(body.field_1685, "001104");
+  assert.equal(body.field_1687, 2);
+  assert.equal(body.field_1692, true);
+  assert.notEqual(buildPilotPrintAttempt(auditEntry).field_1628, body.field_1628);
+  assert.equal(validPilotPrintAttempt(body), true);
+  for (const change of [{ field_1690: "Spoofed name" }, { field_1691: "2026-01-01" }, { field_1687: 1000 }, { field_1682: "supplier-code" }]) {
+    assert.equal(validPilotPrintAttempt({ ...body, ...change }), false);
+  }
+});
+
+test("printing runs on the tap and a failed audit never retries or reruns printing", async () => {
+  const { printThenAudit, context } = loadLabelCode("Android", true);
+  let postCalls = 0;
+  const failure = new Promise(resolve => {
+    printThenAudit([auditEntry], { view: "fixture" }, resolve, async () => {
+      assert.equal(context.printCalls, 1);
+      postCalls += 1;
+      throw new Error("Permission denied");
+    });
+    assert.equal(context.printCalls, 1);
+    assert.equal(postCalls, 0);
+  });
+  assert.equal((await failure).message, "Permission denied");
+  assert.equal(postCalls, 1);
+  assert.equal(context.printCalls, 1);
+  printThenAudit([auditEntry], null, assert.fail, assert.fail);
+  assert.equal(context.printCalls, 2);
+  context.print = () => { throw new Error("Printing unavailable"); };
+  assert.throws(() => printThenAudit([auditEntry], { view: "fixture" }, assert.fail, assert.fail), /Printing unavailable/);
 });
 
 test("ZPL fallback preserves 3 by 2 media, price, Code 128 and requested copies at either DPI", () => {
